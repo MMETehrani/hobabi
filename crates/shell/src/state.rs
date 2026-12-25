@@ -66,6 +66,7 @@ pub enum Menu {
     Bar,
     Power,
     Stash(u64),
+    ClipCategory(String),
     /// A program that may have nothing but its icon in the notification area.
     Tray(u32),
 }
@@ -113,6 +114,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Note on the selected clipboard item.
+    ClipNote,
+    /// Inline input for adding a new clipboard category.
+    ClipCategory,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +177,10 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    StashCategory(u64, Option<String>),
+    ClipCategoryFilter(Option<String>),
+    ClipCategoryAddStart,
+    ClipCategoryDelete(String),
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
@@ -406,6 +415,8 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
+    pub clip_cat: Option<String>,
+    pub clip_cat_adding: bool,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -484,6 +495,8 @@ impl State {
             results: vec![],
             clips: vec![],
             sort: Sort::All,
+            clip_cat: None,
+            clip_cat_adding: false,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

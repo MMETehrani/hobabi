@@ -109,6 +109,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
         Menu::Tray(pid) => vec![bad(g::STOP, tr("End task"), Act::EndProcess(*pid))],
+        Menu::ClipCategory(name) => vec![bad(g::DELETE, tr("Delete category"), Act::ClipCategoryDelete(name.clone()))],
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -129,6 +130,17 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))])
                 }
                 _ => {}
+            }
+            if !st.stash.categories.is_empty() {
+                if x.category.is_some() {
+                    v.push(i(g::CLOSE, tr("Clear category"), Act::StashCategory(*id, None)));
+                }
+                for cat in st.stash.categories.iter().take(6) {
+                    if x.category.as_deref().is_none_or(|c| !c.eq_ignore_ascii_case(cat)) {
+                        v.push(i(g::FOLDER, cat, Act::StashCategory(*id, Some(cat.clone()))));
+                    }
+                }
+                v.push(None);
             }
             if v.last().is_some_and(|l| l.is_some()) {
                 v.push(None);

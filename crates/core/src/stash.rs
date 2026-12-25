@@ -55,6 +55,10 @@ pub struct StashItem {
     pub kind: StashKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A part of the list.
@@ -131,6 +135,14 @@ impl StashItem {
         if self.link().is_some() {
             t += "\nlink";
         }
+        if let Some(cat) = &self.category {
+            t += "\n";
+            t += cat;
+        }
+        if let Some(note) = &self.note {
+            t += "\n";
+            t += note;
+        }
         t.chars().map(fold).collect()
     }
     fn weight(&self) -> u64 {
@@ -182,6 +194,8 @@ pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
 pub struct Stash {
     pub items: Vec<StashItem>,
     next: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
 }
 
 impl Stash {
@@ -198,7 +212,7 @@ impl Stash {
             Some(i) => self.items.remove(i),
             None => {
                 self.next += 1;
-                StashItem { id: self.next, at, pinned: false, kind, picture: None }
+                StashItem { id: self.next, at, pinned: false, kind, picture: None, category: None, note: None }
             }
         };
         new.at = at;
@@ -236,10 +250,71 @@ impl Stash {
         self.items = keep;
         images(&gone)
     }
+    /// Add a user category (trimmed, case-insensitive deduplicated). Returns the canonical name.
+    pub fn add_category(&mut self, name: &str) -> Option<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(existing) = self.categories.iter().find(|c| c.eq_ignore_ascii_case(name)) {
+            return Some(existing.clone());
+        }
+        let s = name.to_string();
+        self.categories.push(s.clone());
+        Some(s)
+    }
+    /// Remove a category and clear it from any items assigned to it.
+    pub fn remove_category(&mut self, name: &str) {
+        self.categories.retain(|c| !c.eq_ignore_ascii_case(name));
+        for item in &mut self.items {
+            if item.category.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(name)) {
+                item.category = None;
+            }
+        }
+    }
+    /// Rename an existing category across both the category list and all items.
+    pub fn rename_category(&mut self, old: &str, new: &str) -> bool {
+        let new = new.trim();
+        if new.is_empty() || old.eq_ignore_ascii_case(new) {
+            return false;
+        }
+        let Some(pos) = self.categories.iter().position(|c| c.eq_ignore_ascii_case(old)) else {
+            return false;
+        };
+        if self.categories.iter().any(|c| c.eq_ignore_ascii_case(new)) {
+            return false;
+        }
+        let renamed = new.to_string();
+        self.categories[pos] = renamed.clone();
+        for item in &mut self.items {
+            if item.category.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(old)) {
+                item.category = Some(renamed.clone());
+            }
+        }
+        true
+    }
+    /// Assign or clear a category on a clipboard item.
+    pub fn set_category(&mut self, id: u64, category: Option<String>) {
+        let canonical = category.and_then(|c| self.add_category(&c));
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            item.category = canonical;
+        }
+    }
+    /// Set or clear a note on a clipboard item.
+    pub fn set_note(&mut self, id: u64, note: Option<String>) {
+        let clean = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            item.note = clean;
+        }
+    }
     /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
     pub fn find(&self, query: &str, sort: Sort) -> Vec<u64> {
+        self.find_in(query, sort, None)
+    }
+    /// Same as `find`, optionally filtered to a single category.
+    pub fn find_in(&self, query: &str, sort: Sort, category: Option<&str>) -> Vec<u64> {
         let words: Vec<String> = query.split_whitespace().map(|w| w.chars().map(fold).collect()).collect();
-        let mut v: Vec<&StashItem> = self.items.iter().filter(|i| i.is(sort)).collect();
+        let mut v: Vec<&StashItem> = self.items.iter().filter(|i| i.is(sort) && category.is_none_or(|cat| i.category.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(cat)))).collect();
         if !words.is_empty() {
             v.retain(|i| {
                 let t = i.words();
@@ -353,7 +428,7 @@ mod tests {
     }
     #[test]
     fn knows_what_it_is() {
-        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None };
+        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None, category: None, note: None };
         assert_eq!(of(text(" https://a.example/x \n")).link(), Some("https://a.example/x"));
         assert_eq!(of(text("see https://a.example/x")).link(), None);
         assert!(of(text("#7aa2f7")).color().is_some() && of(text("#7aa2f")).color().is_none() && of(text("#general")).color().is_none());
@@ -379,7 +454,51 @@ mod tests {
     #[test]
     fn reads_what_older_versions_wrote() {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
-        assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
-        assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+        assert_eq!((s.items[0].picture, s.items[0].pinned, &s.items[0].category, &s.items[0].note), (None, true, &None, &None));
+        assert!(s.categories.is_empty());
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("picture") && !json.contains("category") && !json.contains("note") && !json.contains("categories"));
+    }
+    #[test]
+    fn categories_and_notes_filter_search_and_persist() {
+        let mut s = Stash::default();
+        s.push(text("https://example.com/docs"), 1, None);
+        s.push(text("cargo test --workspace"), 2, None);
+        s.push(StashKind::Files(vec![r"C:\work\report.pdf".into()]), 3, None);
+        let id_docs = s.items[2].id;
+        let id_cmd = s.items[1].id;
+        let id_file = s.items[0].id;
+
+        assert_eq!(s.add_category("  Work  "), Some("Work".into()));
+        assert_eq!(s.add_category("work"), Some("Work".into()));
+        assert_eq!(s.categories, ["Work"]);
+
+        s.set_category(id_cmd, Some("کد".into()));
+        s.set_note(id_cmd, Some("تست کل پروژه".into()));
+        s.set_category(id_docs, Some("Work".into()));
+        s.set_note(id_docs, Some("API guide".into()));
+        s.set_category(id_file, Some("Work".into()));
+
+        // Re-copying an existing item preserves its category and note.
+        s.push(text("cargo test --workspace"), 4, None);
+        assert_eq!(s.get(id_cmd).unwrap().category.as_deref(), Some("کد"));
+        assert_eq!(s.get(id_cmd).unwrap().note.as_deref(), Some("تست کل پروژه"));
+
+        // Category filter combines with Sort.
+        assert_eq!(s.find_in("", Sort::All, Some("Work")), [id_file, id_docs]);
+        assert_eq!(s.find_in("", Sort::Texts, Some("Work")), [id_docs]);
+        assert_eq!(s.find_in("", Sort::Files, Some("Work")), [id_file]);
+
+        // Search matches both notes and categories (English & Persian).
+        assert_eq!(s.find("guide", Sort::All), [id_docs]);
+        assert_eq!(s.find("تست", Sort::All), [id_cmd]);
+        assert_eq!(s.find("کد", Sort::All), [id_cmd]);
+
+        // Rename & remove category keep items consistent.
+        assert!(s.rename_category("Work", "Office"));
+        assert_eq!(s.get(id_docs).unwrap().category.as_deref(), Some("Office"));
+        s.remove_category("Office");
+        assert_eq!(s.get(id_docs).unwrap().category, None);
+        assert_eq!(s.categories, ["کد"]);
     }
 }

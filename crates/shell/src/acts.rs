@@ -177,6 +177,28 @@ impl App {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
             }
+            Act::StashCategory(id, cat) => {
+                self.st.stash.set_category(id, cat);
+                self.forget_pictures(vec![]);
+            }
+            Act::ClipCategoryFilter(cat) => {
+                self.set_field(Some(Field::Clips));
+                self.st.clip_cat = cat;
+                self.first_clip();
+            }
+            Act::ClipCategoryAddStart => {
+                self.st.clip_cat_adding = true;
+                self.st.drafts.insert(Field::ClipCategory, TextBox::default());
+                self.set_field(Some(Field::ClipCategory));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::ClipCategoryDelete(name) => {
+                if self.st.clip_cat.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&name)) {
+                    self.st.clip_cat = None;
+                }
+                self.st.stash.remove_category(&name);
+                self.forget_pictures(vec![]);
+            }
             Act::TodoDone(i) => {
                 if let Some(t) = self.st.todos.get_mut(i) {
                     t.done ^= true;
@@ -576,6 +598,33 @@ impl App {
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::ClipNote => {
+                self.save_selected_clip_note();
+                self.set_field(Some(Field::Clips));
+            }
+            Field::ClipCategory => {
+                if let Some(cat) = self.st.stash.add_category(&text) {
+                    if let Some(&id) = self.st.clips.get(self.st.selected) {
+                        self.st.stash.set_category(id, Some(cat));
+                    }
+                    self.forget_pictures(vec![]);
+                }
+                clear(self);
+                self.st.clip_cat_adding = false;
+                self.set_field(Some(Field::Clips));
+                self.dirty |= topic::VIEW;
+            }
+        }
+    }
+    fn save_selected_clip_note(&mut self) {
+        let Some(&id) = self.st.clips.get(self.st.selected) else { return };
+        let note = self.st.draft(Field::ClipNote).trim().to_string();
+        let next = (!note.is_empty()).then_some(note);
+        if self.st.stash.get(id).map(|i| &i.note) != Some(&next) {
+            self.st.stash.set_note(id, next);
+            self.unsaved.stash = true;
+            self.after(Tick::Save, 500);
+            self.dirty |= topic::LISTS | topic::VIEW;
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -589,6 +638,10 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::ClipNote => self.save_selected_clip_note(),
+            Field::ClipCategory => {
+                self.st.clip_cat_adding = false;
             }
             _ => {}
         }

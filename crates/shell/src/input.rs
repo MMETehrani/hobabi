@@ -744,6 +744,12 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    Some(Field::ClipNote | Field::ClipCategory) => {
+                        self.st.clip_cat_adding = false;
+                        self.set_field(Some(Field::Clips));
+                        self.sync_clip_note();
+                        self.dirty |= topic::VIEW;
+                    }
                     _ => self.close(true),
                 }
                 return;

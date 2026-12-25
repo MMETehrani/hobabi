@@ -482,3 +482,14 @@ You decide that in the settings, under Privacy = Włączysz to w ustawieniach, w
 Needs “Remember what I copy”, under Privacy = Wymaga „Zapamiętuj, co kopiuję” w Prywatności
 Screenshots = Zrzuty ekranu
 They wait in the pill for a moment, to be dragged where you need them = Czekają chwilę w pigułce, by przeciągnąć je, gdzie trzeba
+
+Jalali = Irański (szamsi)
+Gregorian = Gregoriański
+All categories = Wszystkie kategorie
+Category = Kategoria
+New category… = Nowa kategoria…
+Nothing in this category = Nic w tej kategorii
+Add a note… = Dodaj notatkę…
+None = Brak
+Delete category = Usuń kategorię
+Clear category = Usuń kategorię z elementu

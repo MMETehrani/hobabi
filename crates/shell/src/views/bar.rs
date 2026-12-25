@@ -276,9 +276,37 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            let active_hp = st.sound.devices.iter().find(|d| d.id == st.sound.device && d.headphones).map(|d| d.name.as_str());
+            let bt_devs: Vec<_> = st.net.devices.iter().map(|d| smooth_core::bt::BtDevice { name: &d.name, connected: d.connected, battery: d.battery }).collect();
+            if let Some(bt) = smooth_core::bt::pick_battery(&bt_devs, active_hp) {
+                let from = f.x;
+                f.gap(4.0);
+                let pct = bt.battery as f32 / 100.0;
+                let (ring_col, track_col, icon_col) = if bt.battery <= 15 {
+                    (c.bad, c.bad.alpha(0.3), c.bad)
+                } else if bt.battery <= 30 {
+                    (c.warn, c.warn.alpha(0.3), c.warn)
+                } else {
+                    (c.good, c.track, c.text)
+                };
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 10.5, 2.3, pct, ring_col, track_col);
+                    ui.p.icon(g::HEADPHONES, r, 10.0, icon_col);
+                });
+                f.gap(4.0);
+                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, &bt.tip, 16.0, Act::Toggle(What::Quick(Quick::Bluetooth)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = bt.tip.clone();
+                    s.tip = Some(bt.tip);
+                }
+            }
+            let jalali = st.cfg.general.calendar == smooth_core::config::Calendar::Jalali;
+            let now = if jalali { smooth_core::i18n::jalali_long_date(day) + ", " + &st.clock(minutes(st.now)) } else { smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now)) };
+            let date_label = if jalali { smooth_core::i18n::jalali_short_date(day) } else { format!("{} {}", weekday_short(day.weekday()), day.d) };
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                f.text(&date_label, 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });

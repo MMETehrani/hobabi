@@ -48,6 +48,8 @@ pub struct Net {
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
+    /// Refresh connected Bluetooth devices and their battery levels without a Wi-Fi scan.
+    BluetoothRefresh,
     /// Look around for networks and devices.
     Scan,
     WifiPower(bool),
@@ -264,6 +266,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
+            let bt_refresh = matches!(cmd, Cmd::Refresh | Cmd::BluetoothRefresh | Cmd::Scan | Cmd::BluetoothPower(_));
             match cmd {
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
@@ -307,6 +310,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
                     }
                 }
+            }
+            if bt_refresh {
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             }
             if last.as_ref() != Some(&net) {

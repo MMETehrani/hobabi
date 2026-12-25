@@ -122,8 +122,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.stash = Default::default();
             }
             st.field = Some(Field::Clips);
-            st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+            st.clips = st.stash.find_in(st.draft(Field::Clips), st.sort, st.clip_cat.as_deref());
             st.selected = st.newest();
+            let note = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)).and_then(|i| i.note.as_deref()).unwrap_or("");
+            st.drafts.insert(Field::ClipNote, TextBox::new(note));
             match name {
                 "shot" => What::Shot,
                 "pill-shot" => {
@@ -223,6 +225,17 @@ fn copy(st: &mut State) {
     );
     put(StashKind::Files(vec![r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()]), 120, None);
     put(StashKind::Text("https://www.rust-lang.org/learn".into()), 50, None);
+    st.stash.add_category("کار");
+    st.stash.add_category("کد");
+    st.stash.add_category("شخصی");
+    if let Some(id) = st.stash.items.first().map(|i| i.id) {
+        st.stash.set_category(id, Some("کد".into()));
+        st.stash.set_note(id, Some("مستندات رسمی Rust برای شروع".into()));
+    }
+    if let Some(id) = st.stash.items.get(2).map(|i| i.id) {
+        st.stash.set_category(id, Some("کار".into()));
+        st.stash.set_note(id, Some("یادداشت جلسه فردا صبح".into()));
+    }
     if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
         st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
     }

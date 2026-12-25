@@ -11,6 +11,7 @@ use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const TOP: f32 = 44.0;
+const CATS: f32 = 30.0;
 const LIST: f32 = 440.0;
 const ROW: f32 = 56.0;
 const HEAD: f32 = 28.0;
@@ -21,7 +22,7 @@ const CELL: f32 = 138.0;
 pub const PAGE: usize = 6;
 
 pub fn size(ctx: Ctx) -> (f32, f32) {
-    (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 12.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
+    (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 8.0 + CATS + 10.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
 }
 fn grid(st: &State) -> bool {
     st.sort == Sort::Pictures
@@ -36,7 +37,9 @@ pub fn draw(ui: &mut Ui) {
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
     top.cut_right(10.0);
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
+    a.cut_top(8.0);
+    category_bar(ui, a.cut_top(CATS));
+    a.cut_top(10.0);
 
     let mut foot = a.cut_bottom(20.0);
     a.cut_bottom(12.0);
@@ -55,6 +58,9 @@ pub fn draw(ui: &mut Ui) {
     if st.clips.is_empty() {
         if !st.draft(Field::Clips).trim().is_empty() {
             return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Clips));
+        }
+        if let Some(cat) = &st.clip_cat {
+            return ui.empty(a, g::STASH, tr("Nothing in this category"), cat);
         }
         if !st.cfg.feeds.clipboard {
             ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));
@@ -82,6 +88,41 @@ fn sort_name(s: Sort) -> &'static str {
         Sort::Pictures => tr("Pictures"),
         Sort::Texts => tr("Texts"),
         Sort::Files => tr("Files"),
+    }
+}
+fn chip(ui: &mut Ui, r: Rect, label: &str, active: bool, act: Act, alt: Act) {
+    let c = ui.c;
+    let rad = r.h / 2.0;
+    ui.p.fill(r, rad, if active { c.accent } else { c.track });
+    ui.center(label, r, 11.5, if active { 600 } else { 400 }, if active { c.on_accent } else { c.dim });
+    let s = ui.spot(r, label, rad, act);
+    s.role = Role::Radio(active);
+    s.alt = alt;
+}
+fn category_bar(ui: &mut Ui, mut bar: Rect) {
+    let st = ui.st;
+    let all_label = tr("All categories");
+    let w = (ui.p.measure(all_label, 11.5, 600) + 20.0).min(bar.w);
+    chip(ui, bar.cut_left(w), all_label, st.clip_cat.is_none(), Act::ClipCategoryFilter(None), Act::None);
+    bar.cut_left(6.0);
+    for cat in &st.stash.categories {
+        let w = (ui.p.measure(cat, 11.5, 600) + 20.0).min(130.0);
+        if bar.w < w + 110.0 {
+            break;
+        }
+        let active = st.clip_cat.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(cat));
+        chip(ui, bar.cut_left(w), cat, active, Act::ClipCategoryFilter(Some(cat.clone())), Act::Open(What::Menu(Menu::ClipCategory(cat.clone()))));
+        bar.cut_left(6.0);
+    }
+    if st.clip_cat_adding {
+        let w = bar.w.min(180.0);
+        ui.field(bar.cut_left(w), Field::ClipCategory, tr("New category…"), Some(g::ADD), 12.0);
+    } else {
+        let add_label = tr("Category");
+        let w = (ui.p.measure(add_label, 13.0, 600) + 52.0).min(bar.w);
+        if w >= 40.0 {
+            ui.button(bar.cut_left(w), Some(g::ADD), add_label, Kind::Quiet, Act::ClipCategoryAddStart);
+        }
     }
 }
 /// How many of those in the list are kept for good; they come first.
@@ -140,8 +181,18 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     if i.pinned {
         ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
     }
+    if let Some(cat) = &i.category {
+        let cw = (ui.p.measure(cat, 10.5, 600) + 14.0).min(90.0);
+        if r.w > cw + 80.0 {
+            let badge = r.cut_right(cw).center(cw, 20.0);
+            ui.p.fill(badge, 10.0, c.accent.alpha(0.18));
+            ui.center(cat, badge, 10.5, 600, c.accent);
+            r.cut_right(6.0);
+        }
+    }
     ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, if matches!(i.kind, StashKind::Text(_)) { 400 } else { 600 }, c.text);
-    let sub = [ago(st, i.at), about(i)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let note_snip = i.note.as_deref().unwrap_or("").to_string();
+    let sub = [ago(st, i.at), note_snip, about(i)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
     ui.text(&sub, rect(r.x, r.y + 28.0, r.w, 17.0), 11.5, 400, c.dim);
 }
 fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
@@ -254,7 +305,29 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     }
     row.cut_right(6.0);
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
-    a.cut_bottom(10.0);
+    a.cut_bottom(8.0);
+
+    // Inline note editor for the selected item.
+    ui.field(a.cut_bottom(32.0), Field::ClipNote, tr("Add a note…"), Some(g::EDIT), 12.5);
+    a.cut_bottom(6.0);
+
+    // Quick category assignment chips for the selected item.
+    if !st.stash.categories.is_empty() {
+        let mut crow = a.cut_bottom(24.0);
+        let none_w = ui.p.measure(tr("None"), 11.0, 600) + 16.0;
+        chip(ui, crow.cut_left(none_w), tr("None"), i.category.is_none(), Act::StashCategory(i.id, None), Act::None);
+        crow.cut_left(5.0);
+        for cat in &st.stash.categories {
+            let cw = (ui.p.measure(cat, 11.0, 600) + 16.0).min(110.0);
+            if crow.w < cw {
+                break;
+            }
+            let on = i.category.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(cat));
+            chip(ui, crow.cut_left(cw), cat, on, Act::StashCategory(i.id, if on { None } else { Some(cat.clone()) }), Act::None);
+            crow.cut_left(5.0);
+        }
+        a.cut_bottom(6.0);
+    }
 
     let mut facts = vec![ago(st, i.at), about(i)];
     if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
