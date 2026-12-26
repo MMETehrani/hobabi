@@ -41,6 +41,7 @@ pub mod topic {
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
+    pub const PLAYERS: u32 = 1 << 24;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -74,6 +75,7 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Notifications) => NOTES | ICONS | PILL,
         What::Widget(I::Notifications) => NOTES | ICONS | VIEW,
@@ -93,7 +95,8 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
-        What::Windows(_) | What::Carried(_) => APPS | ICONS,
+        What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
+        What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW | ICONS | APPS | EDIT,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
@@ -245,7 +248,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;
