@@ -288,6 +288,7 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
+            l.pick(tr("Layout"), "", picks!(cfg.search.start_layout, search.start_layout; tr("Sidebar") => StartLayout::Sidebar, tr("Top tabs") => StartLayout::TopTabs));
             l.pick(tr("Columns"), "", picks!(cfg.search.start_cols, search.start_cols; "6" => 6, "7" => 7, "8" => 8, "9" => 9, "10" => 10));
             l.pick(
                 tr("Icon size"),

@@ -107,6 +107,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.start_tab = StartTab::Library;
             What::Start
         }
+        "start-category" => {
+            st.start_tab = StartTab::Category("Develop".into());
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

@@ -588,3 +588,7 @@ Network = Sieć
 Utilities = Narzędzia
 Other = Inne
 Drag an app onto any category tab or right-click to change its category = Przeciągnij aplikację na kartę kategorii lub kliknij prawym przyciskiem, aby zmienić kategorię
+Layout = Układ
+Sidebar = Pasek boczny
+Top tabs = Górne karty
+Switch tabs = Zmień kartę

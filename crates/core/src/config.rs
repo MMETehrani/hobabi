@@ -50,6 +50,7 @@ choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(StartIconSize { Normal, Compact, Large });
+choice!(StartLayout { Sidebar, TopTabs });
 choice!(MagnifyLevel { Normal, Subtle, Strong });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -237,7 +238,8 @@ pub struct SearchCfg {
     /// Columns in Start pinned & all-apps grids (6–10).
     pub start_cols: u8,
     pub start_icon_size: StartIconSize,
-    /// Show category/folder tabs at the top of Start.
+    pub start_layout: StartLayout,
+    /// Show category/folder tabs in Start.
     pub start_tabs: bool,
     /// Automatically categorize installed apps into Start tabs and App Library.
     pub auto_categories: bool,
@@ -392,6 +394,7 @@ impl Default for SearchCfg {
             all_apps: true,
             start_cols: 8,
             start_icon_size: StartIconSize::Normal,
+            start_layout: StartLayout::Sidebar,
             start_tabs: true,
             auto_categories: true,
             library_tab: true,
