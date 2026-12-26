@@ -1,16 +1,46 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<h1 align="center">Smooth Pro</h1>
+<p align="center">A power-user fork of <a href="https://github.com/fursonek/smooth">Smooth</a> — a native Rust Windows 11 shell with floating glass islands, macOS-style Dock physics, Windows 11/iOS Start &amp; App Library, Jalali/Dual calendar, Google Calendar &amp; Tasks, and a dedicated Notifications center.</p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
-written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
+Smooth Pro builds directly on top of [fursonek/smooth](https://github.com/fursonek/smooth), keeping everything that makes Smooth special — **single native Rust binary**, **Windows Composition GPU animations**, **near-zero idle CPU**, and the **crash-safe taskbar guard process** — while adding deeply polished everyday productivity features, motion physics, and Persian/Jalali support.
 
-> **State: 0.4, early.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
-> far. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> **Upstream credit:** All core architecture, glass compositor, motion engine, and design language come from [fursonek/smooth](https://github.com/fursonek/smooth). `smooth --try` always runs safely beside the Windows taskbar without replacing it.
 
-## What it does
+## What's New in Smooth Pro
+
+### Start Menu, Folders & App Library
+- **Live GPU spring reordering** for pinned apps, folders, and folder popups — tiles glide smoothly across rows and columns on Windows Composition instead of snapping.
+- **Buttonless Windows 11 folder gestures:** drag an app onto the **center** of another app to create a folder with live preview, drag to the **side edges** to reorder, click a folder's title to **rename inline**, and drag the last app out to auto-dissolve the folder.
+- **Shared-element morphing popups:** folders and App Library pods morph smoothly into centered frosted glass popups, with layered right-click menus (`Pin/Unpin`, `Category`, `Remove from folder`) that stay open on top without dismissing the popup.
+- **Auto-categorized App Library (`Tab`):** iOS/VisionOS-style borderless glass pods with automatic app classification, per-app category overrides, hidden-category toggles, and configurable grid columns (`6–10`), popup columns (`3–6`), icon sizes, Most Used shelf, and JSON layout import.
+
+### macOS-Grade Dock & Bar Islands
+- **True Apple cosine-bell Dock magnification** with zero-overlap horizontal push, synchronized dock & neighbor glass expansion, and a continuous magnification strength slider.
+- **Desktop expand mode:** optionally enlarges only the Apps dock when all windows are minimized.
+- **Reactive Recycle Bin & Downloads:** optional Recycle Bin icon on the bar supporting **drag-and-drop to trash**, right-click empty, and a zero-CPU kernel watcher that plays a gulp/bounce animation whenever files are deleted anywhere in Windows, plus an optional Downloads folder shortcut.
+- **Recent unpinned apps:** optionally suggests up to 3 recently used unpinned apps on the bar (macOS style).
+- **Bluetooth battery ring:** shows a live circular battery ring around a headphone icon right on the Status island whenever a Bluetooth audio device reports battery, with warning colors on low charge and click-through to Bluetooth settings.
+
+### Dedicated Notifications Island & `Win+N`
+- **Standalone Notifications island** with stacked sender avatars, unread badge, live unclipped toast banner expansion, and morphing full-height panel (`Win+N`).
+- **Inline previews & quick actions:** attached notification images display immediately inside cards, every card has a clean top-aligned timestamp and one-click **Mark as read (`✓`)**, and clicking expands full text, larger media, `Open`, native toast action buttons, and `Copy`.
+- **Fast polling (`300ms`)** for snappy notification sync without busy-looping.
+
+### Jalali (Persian) & Dual Calendar + Google Calendar & Tasks
+- **Jalali, Dual (Jalali + Gregorian), and Gregorian** calendar modes selectable in *Settings → General*, with Persian month/weekday names and Saturday-first weeks while keeping internal dates and agenda intact.
+- **Google Calendar & Google Tasks (OAuth 2.0 + PKCE):** connect your own Desktop OAuth client (tokens encrypted locally with Windows DPAPI), view color-coded events in a spacious **Calendar tab** or hourly **Timeline view**, get **10-minute event reminders**, join meetings in one click, and manage Google Tasks with expandable cards and a collapsible *Completed* section.
+- **Smart Pill priority & Apple-style mini calendar badge:** shows ongoing events → next upcoming event with live countdown (`in 1h 12m`) → all-day events → greeting, paired with a crisp live day-number calendar badge.
+
+### Clipboard (`Win+V`), Network & System Extras
+- **Clipboard categories & notes:** create/manage custom categories, attach notes to any clip right inside `Win+V`, filter by category alongside `All / Pictures / Texts / Files` and pins, and search across text, categories, and notes (100% backward-compatible with `stash.json`).
+- **Compact Network widget:** displays live speed graph plus persistent **Today** and **Last 24h** total download/upload traffic.
+- **Power & AI limits:** adds **Hibernate** to the Power menu and **Antigravity CLI** quota tracking alongside T3 Code, Claude Code, and Codex.
+
+---
+
+## Core Smooth Features (Inherited from Upstream)
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
@@ -65,8 +95,10 @@ and values for screen readers, and no movement when Windows is told to show no a
 | <kbd>Win</kbd> | Start and search |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
+| <kbd>Win</kbd>+<kbd>N</kbd> | notifications panel |
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
-| <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
+| <kbd>Win</kbd>+<kbd>V</kbd> | what you copied, with categories &amp; notes; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
+| <kbd>Tab</kbd> (in Start) | switch between *Pinned* and *Library* |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
@@ -88,7 +120,15 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Build from source (requires [Rust](https://rustup.rs) and the Visual Studio C++ build tools):
+
+```powershell
+git clone https://github.com/MMETehrani/smooth-pro.git
+cd smooth-pro
+cargo build --release -p smooth-shell
+```
+
+The single binary is at `target\release\smooth.exe`:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -96,8 +136,7 @@ smooth.exe              the real thing
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
+You can also grab upstream releases from [fursonek/smooth](https://github.com/fursonek/smooth/releases/latest).
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand.
@@ -135,7 +174,7 @@ else talks to the network only once you switch it on:
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
-| Calendars | the `.ics` addresses you add |
+| Calendars | the `.ics` addresses you add, or Google Calendar &amp; Tasks API only if you explicitly connect your own OAuth client (tokens encrypted locally with Windows DPAPI) |
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
