@@ -55,11 +55,35 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+pub fn app_slot(st: &State) -> f32 {
+    if st.on_desktop() {
+        48.0
+    } else {
+        SLOT
+    }
+}
+pub fn app_extras_width(st: &State) -> f32 {
+    let slot = app_slot(st);
+    let recents = recent_bar_apps(st).len();
+    let mut extra = if recents > 0 { 10.0 + recents as f32 * slot } else { 0.0 };
+    let show_dl = st.cfg.bar.downloads_folder && st.downloads_dir.is_some();
+    if st.cfg.bar.recycle_bin || show_dl {
+        extra += 10.0;
+    }
+    if st.cfg.bar.recycle_bin {
+        extra += slot;
+    }
+    if show_dl {
+        extra += slot;
+    }
+    extra
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill {
         pill_height(st)
     } else if i == Island::Apps && st.on_desktop() {
-        50.0
+        54.0
     } else {
         H
     };
@@ -471,8 +495,8 @@ const RECYCLE_BIN_ID: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, fh) = (f.c, f.h);
     let expanded = st.on_desktop();
-    let slot = if expanded { 50.0 } else { SLOT };
-    let icon_sz = if expanded { 33.0 } else { ICON };
+    let slot = app_slot(st);
+    let icon_sz = if expanded { 34.0 } else { ICON };
     f.gap(5.0);
     f.add(slot, |ui, r| {
         let a = r.center(slot - 6.0, fh - 8.0);
