@@ -411,6 +411,11 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => {
+                    let x = (p.from.cx() - s.0 / 2.0).clamp(16.0, (cx.ctx.w - s.0 - 16.0).max(16.0));
+                    let y = (p.from.cy() - s.1 / 2.0).clamp(16.0, (cx.ctx.h - s.1 - 16.0).max(16.0));
+                    rect(x, y, s.0, s.1)
+                }
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 18.0 + st.cfg.bar.magnify_strength * 24.0 } else { 9.0 }),
@@ -430,6 +435,7 @@ impl Overlay {
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
+                        What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => (p.from.cx(), p.from.cy()),
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),

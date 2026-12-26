@@ -10,7 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{quickadd, Rect};
+use smooth_core::{quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
@@ -37,7 +37,13 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p) != Some(i))) {
                     self.close(false);
                 }
-                self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
+                if let Menu::FolderPop(idx) = &m {
+                    self.st.popup_folder = Some(*idx);
+                } else if !matches!(m, Menu::StartApp(_) | Menu::StartAppCategories(_)) {
+                    self.st.popup_folder = None;
+                }
+                let from = if matches!(m, Menu::FolderPop(_) | Menu::CategoryPop(_)) { at.from } else { rect(at.x, at.y, 0.0, 0.0) };
+                self.open_menu_from(What::Menu(m), at.monitor, from)
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -92,10 +98,10 @@ impl App {
                 self.dirty |= topic::VIEW | topic::EDIT;
             }
             Act::StartFolderDelete(idx) => {
-                match self.st.start_tab {
-                    StartTab::Folder(cur) if cur == idx => self.st.start_tab = StartTab::Pinned,
-                    StartTab::Folder(cur) if cur > idx => self.st.start_tab = StartTab::Folder(cur - 1),
-                    _ => {}
+                if self.st.popup_folder == Some(idx) {
+                    self.st.popup_folder = None;
+                } else if let Some(cur) = self.st.popup_folder.filter(|c| *c > idx) {
+                    self.st.popup_folder = Some(cur - 1);
                 }
                 self.set(|c| {
                     smooth_core::start_layout::remove_folder(&mut c.bar.start_folders, idx);
@@ -122,9 +128,6 @@ impl App {
                 });
             }
             Act::StartCategoryToggle(name) => {
-                if matches!(&self.st.start_tab, StartTab::Category(c) if c.eq_ignore_ascii_case(&name)) {
-                    self.st.start_tab = StartTab::Pinned;
-                }
                 self.set(move |c| {
                     if let Some(pos) = c.search.hidden_categories.iter().position(|x| x.eq_ignore_ascii_case(&name)) {
                         c.search.hidden_categories.remove(pos);

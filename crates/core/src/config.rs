@@ -237,6 +237,8 @@ pub struct SearchCfg {
     pub all_apps: bool,
     /// Columns in Start pinned & all-apps grids (6–10).
     pub start_cols: u8,
+    /// Columns inside Start folder & Library category popups (3–6).
+    pub folder_popup_cols: u8,
     pub start_icon_size: StartIconSize,
     pub start_layout: StartLayout,
     /// Show category/folder tabs in Start.
@@ -393,6 +395,7 @@ impl Default for SearchCfg {
             recent: true,
             all_apps: true,
             start_cols: 8,
+            folder_popup_cols: 4,
             start_icon_size: StartIconSize::Normal,
             start_layout: StartLayout::Sidebar,
             start_tabs: true,

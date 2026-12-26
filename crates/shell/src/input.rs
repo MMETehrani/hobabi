@@ -605,13 +605,7 @@ impl App {
         let Some(act) = self.screens[n].spot(Slot::Pop, place).map(|(s, _)| s.act.clone()) else { return };
         let cur_folder = self.st.open_start_folder();
         match act {
-            Act::StartTabSelect(StartTab::Category(cat)) => {
-                let id = id.to_string();
-                self.set(move |c| {
-                    c.search.app_categories.insert(id.clone(), cat.clone());
-                });
-            }
-            Act::StartTabSelect(StartTab::Folder(target)) => {
+            Act::Open(What::Menu(Menu::FolderPop(target))) => {
                 let id = id.to_string();
                 self.set(move |c| {
                     if let Some(from) = cur_folder.filter(|f| *f != target) {
@@ -848,7 +842,7 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
-            VK_TAB if self.panel() == Some(&What::Start) && !searching && !menu && self.st.cfg.search.start_tabs => {
+            VK_TAB if self.panel() == Some(&What::Start) && !searching && !menu && self.st.cfg.search.library_tab => {
                 let list = crate::views::start::tabs(&self.st);
                 if list.len() > 1 {
                     let cur = list.iter().position(|t| t.2 == self.st.start_tab).unwrap_or(0);
@@ -858,7 +852,7 @@ impl App {
                 }
                 return;
             }
-            k if ctrl && self.panel() == Some(&What::Start) && !searching && !menu && self.st.cfg.search.start_tabs && (b'1' as u16..=b'9' as u16).contains(&k.0) => {
+            k if ctrl && self.panel() == Some(&What::Start) && !searching && !menu && self.st.cfg.search.library_tab && (b'1' as u16..=b'9' as u16).contains(&k.0) => {
                 let list = crate::views::start::tabs(&self.st);
                 let idx = (k.0 - b'1' as u16) as usize;
                 if let Some((_, _, tab)) = list.get(idx) {

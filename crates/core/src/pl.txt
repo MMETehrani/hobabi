@@ -592,3 +592,5 @@ Layout = Układ
 Sidebar = Pasek boczny
 Top tabs = Górne karty
 Switch tabs = Zmień kartę
+Folder popup columns = Kolumny w oknie folderu
+Show the categorized App Library alongside Pinned (switch with Tab) = Pokazuje skategoryzowaną Bibliotekę aplikacji obok Przypiętych (przełączanie Tab)

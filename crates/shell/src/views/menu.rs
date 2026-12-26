@@ -113,11 +113,16 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::StartFolder(idx) => {
-            vec![i(g::FOLDER, tr("Open"), Act::StartTabSelect(StartTab::Folder(*idx))), None, bad(g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))]
+            vec![i(g::FOLDER, tr("Open"), Act::Open(What::Menu(Menu::FolderPop(*idx)))), None, bad(g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))]
         }
         Menu::StartCategory(cat) => {
-            vec![i(g::HIDE, tr("Hide category"), Act::StartCategoryToggle(cat.clone())), i(g::SETTINGS, tr("Manage categories…"), Act::Open(What::Settings(Page::Search)))]
+            vec![
+                i(g::FOLDER, tr("Open"), Act::Open(What::Menu(Menu::CategoryPop(cat.clone())))),
+                i(g::HIDE, tr("Hide category"), Act::StartCategoryToggle(cat.clone())),
+                i(g::SETTINGS, tr("Manage categories…"), Act::Open(What::Settings(Page::Search))),
+            ]
         }
+        Menu::FolderPop(_) | Menu::CategoryPop(_) => vec![],
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
@@ -195,7 +200,31 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
-pub fn size(st: &State, sh: &Shared, m: &Menu) -> (f32, f32) {
+const POP_PAD: f32 = 16.0;
+const POP_HEAD: f32 = 40.0;
+const POP_TILE_W: f32 = 88.0;
+const POP_TILE_H: f32 = 98.0;
+
+fn pop_cols(st: &State) -> usize {
+    st.cfg.search.folder_popup_cols.clamp(3, 6) as usize
+}
+fn pop_apps(st: &State, m: &Menu) -> Vec<String> {
+    match m {
+        Menu::FolderPop(idx) => st.cfg.bar.start_folders.get(*idx).map_or_else(Vec::new, |f| f.apps.clone()),
+        Menu::CategoryPop(cat) => crate::views::start::grouped_categories(st).into_iter().find(|(k, _)| k.eq_ignore_ascii_case(cat)).map_or_else(Vec::new, |(_, v)| v),
+        _ => vec![],
+    }
+}
+
+pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if matches!(m, Menu::FolderPop(_) | Menu::CategoryPop(_)) {
+        let cols = pop_cols(st);
+        let apps = pop_apps(st, m);
+        let rows = apps.len().div_ceil(cols).clamp(1, 4);
+        let w = (cols as f32 * POP_TILE_W + POP_PAD * 2.0).min(ctx.w - 32.0);
+        let h = (POP_PAD + POP_HEAD + 10.0 + rows as f32 * POP_TILE_H + POP_PAD).min((ctx.h - 64.0).min(520.0));
+        return (w, h);
+    }
     let v = items(st, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
@@ -203,7 +232,50 @@ pub fn size(st: &State, sh: &Shared, m: &Menu) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
-    let c = ui.c;
+    let (st, c) = (ui.st, ui.c);
+    if matches!(m, Menu::FolderPop(_) | Menu::CategoryPop(_)) {
+        let mut a = ui.p.area().inset(POP_PAD, POP_PAD);
+        let mut head = a.cut_top(POP_HEAD);
+        let (glyph, title, act_right) = match m {
+            Menu::FolderPop(idx) => {
+                let name = st.cfg.bar.start_folders.get(*idx).map_or_else(String::new, |f| f.name.clone());
+                (g::FOLDER, name, Some((g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))))
+            }
+            Menu::CategoryPop(cat) => (crate::views::start::category_glyph(cat), crate::views::start::category_label(cat), Some((g::HIDE, tr("Hide category"), Act::StartCategoryToggle(cat.clone())))),
+            _ => unreachable!(),
+        };
+        let apps = pop_apps(st, m);
+        let badge = head.cut_left(30.0).center(28.0, 28.0);
+        ui.p.fill(badge, 14.0, c.accent.alpha(0.18));
+        ui.p.icon(glyph, badge, 13.5, c.accent);
+        head.cut_left(10.0);
+        let close_r = head.cut_right(30.0).center(26.0, 26.0);
+        ui.p.fill(close_r, 13.0, c.track);
+        ui.icon_button(close_r, g::CLOSE, tr("Close"), Act::None);
+        if let Some((gl, lbl, act)) = act_right {
+            head.cut_right(4.0);
+            ui.icon_button(head.cut_right(30.0).center(26.0, 26.0), gl, lbl, act).tip = Some(lbl.into());
+        }
+        let cnt = apps.len().to_string();
+        let cw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(24.0);
+        let cr = head.cut_right(cw).center(cw, 20.0);
+        ui.p.fill(cr, 10.0, c.track);
+        ui.center(&cnt, cr, 11.0, 600, c.dim);
+        head.cut_right(8.0);
+        ui.text(&title, head, 15.0, 600, c.text);
+
+        a.cut_top(4.0);
+        ui.p.fill(rect(a.x, a.y, a.w, 1.0), 0.0, c.line);
+        a.cut_top(6.0);
+        if apps.is_empty() {
+            ui.empty(a, glyph, tr("Right-click an app to add it to this folder"), "");
+        } else {
+            let cols = pop_cols(st);
+            let total = apps.len().div_ceil(cols).max(1) as f32 * POP_TILE_H;
+            ui.out.body = Some((a, total));
+        }
+        return;
+    }
     let mut a = ui.p.area().inset(7.0, 7.0);
     for i in items(ui.st, m) {
         let Some(i) = i else {
@@ -222,5 +294,20 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+pub fn body(ui: &mut Ui, m: &Menu) {
+    if !matches!(m, Menu::FolderPop(_) | Menu::CategoryPop(_)) {
+        return;
+    }
+    let st = ui.st;
+    let apps = pop_apps(st, m);
+    let cols = pop_cols(st);
+    let mut a = ui.p.area();
+    for row in apps.chunks(cols) {
+        for (id, r) in row.iter().zip(a.cut_top(POP_TILE_H).columns(cols, 0.0)) {
+            crate::views::start::draw_popup_tile(ui, r, id);
+        }
     }
 }

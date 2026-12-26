@@ -64,6 +64,10 @@ pub enum Menu {
     StartAppCategories(String),
     StartFolder(usize),
     StartCategory(String),
+    /// Bubbly floating popup showing all apps in a Start folder.
+    FolderPop(usize),
+    /// Bubbly floating popup showing all apps in an App Library category.
+    CategoryPop(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -108,8 +112,6 @@ pub enum StartTab {
     #[default]
     Pinned,
     Library,
-    Folder(usize),
-    Category(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -482,6 +484,8 @@ pub struct State {
     pub clip_cat_adding: bool,
     pub start_tab: StartTab,
     pub start_folder_adding: bool,
+    /// Folder index currently shown in a `FolderPop` bubble (for context-menu "Remove from folder").
+    pub popup_folder: Option<usize>,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -573,6 +577,7 @@ impl State {
             clip_cat_adding: false,
             start_tab: StartTab::Pinned,
             start_folder_adding: false,
+            popup_folder: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
@@ -586,10 +591,7 @@ impl State {
         Date::of(self.now)
     }
     pub fn open_start_folder(&self) -> Option<usize> {
-        match self.start_tab {
-            StartTab::Folder(i) => Some(i),
-            _ => None,
-        }
+        self.popup_folder
     }
     /// True when the user enabled desktop expansion and all normal windows are minimized.
     pub fn on_desktop(&self) -> bool {

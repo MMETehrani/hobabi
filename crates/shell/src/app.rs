@@ -1569,6 +1569,7 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.start_tab = StartTab::Pinned;
                 self.st.start_folder_adding = false;
+                self.st.popup_folder = None;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
@@ -1659,10 +1660,13 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.open_menu_from(what, monitor, rect(x, y, 0.0, 0.0));
+    }
+    pub fn open_menu_from(&mut self, what: What, monitor: isize, from: Rect) {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
-        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.shown.menu = Some(Panel { what, monitor, from });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
