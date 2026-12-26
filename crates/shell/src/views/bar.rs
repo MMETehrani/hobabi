@@ -951,17 +951,26 @@ fn draw_toast_banner(f: &mut Flow, st: &State) {
     f.gap(12.0);
 }
 
-/// Sleek Apple-style mini live Calendar badge showing the event's color strip and today's day number.
+/// Crisp Apple-style live Calendar squircle: clipped accent header + clean bright page + bold day number (zero stroke).
 fn draw_mini_calendar(f: &mut Flow, st: &State, col: Color) {
-    let c = f.c;
     let day = st.today();
     let num = if st.cfg.general.calendar.is_jalali() { smooth_core::date::persian_digits(&day.to_jalali().d.to_string()) } else { day.d.to_string() };
-    f.add(22.0, |ui, r| {
-        let b = r.center(21.0, 21.0);
-        ui.p.fill(b, 6.0, if c.dark { Color::WHITE.alpha(0.10) } else { Color::BLACK.alpha(0.08) });
-        ui.p.fill(rect(b.x, b.y, b.w, 6.5), 4.0, col);
-        ui.p.stroke(b, 6.0, 0.9, col.alpha(0.45));
-        ui.center(&num, rect(b.x, b.y + 6.0, b.w, b.h - 6.0), 10.5, 700, c.text);
+    f.add(24.0, |ui, r| {
+        let b = r.center(22.0, 22.0);
+        let sheet = smooth_core::color::rgb(0xF3F5F9);
+        let ink = smooth_core::color::rgb(0x14161D);
+        // Clean full squircle page body.
+        ui.p.fill(b, 6.5, sheet);
+        // Razor-sharp top color header clipped cleanly to the exact squircle top corners with a flat bottom seam.
+        ui.p.clip(rect(b.x, b.y, b.w, 6.5));
+        ui.p.fill(b, 6.5, col);
+        ui.p.unclip();
+        // Two subtle binding rings on the header.
+        let ring = Color::WHITE.alpha(0.55);
+        ui.p.circle(b.x + 6.0, b.y + 3.2, 1.05, ring);
+        ui.p.circle(b.right() - 6.0, b.y + 3.2, 1.05, ring);
+        // Crisp bold day number optically centered in the sheet.
+        ui.center(&num, rect(b.x, b.y + 6.0, b.w, b.h - 6.5), 11.5, 700, ink);
     });
 }
 

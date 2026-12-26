@@ -94,7 +94,7 @@ pub fn topics(w: &What) -> u32 {
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
         What::Windows(_) | What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW | ICONS | APPS,
+        What::Menu(_) => VIEW | ICONS | APPS | EDIT,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
