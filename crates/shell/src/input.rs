@@ -1345,6 +1345,7 @@ impl App {
             }
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
+            Key::Sound => toggle(self, What::Quick(Quick::Sound)),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Notifications => {
                 if self.st.cfg.bar.order.contains(&Island::Notifications) {
