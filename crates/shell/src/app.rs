@@ -65,6 +65,8 @@ pub enum Tick {
     Bring,
     /// Icons of what is being started hop again.
     Hop,
+    /// Reveal the floating Phone Link companion once Start finishes its open spring.
+    PhoneReveal,
     Switcher,
     Apps,
     Files,
@@ -646,6 +648,12 @@ impl App {
                 }
             }
             Tick::Hop => self.hop(),
+            Tick::PhoneReveal => {
+                if self.panel() == Some(&What::Start) {
+                    self.shown.phone_ready = true;
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Tick::FolderMerge => {
                 if let Some(target) = self.st.drag_merge_pending.clone() {
                     if self.st.drag_merge_app.as_deref() != Some(target.as_str()) {
@@ -1738,6 +1746,10 @@ impl App {
                 if self.st.cfg.search.phone_link {
                     jobs::phone(&self.link);
                 }
+                self.shown.phone_ready = self.motion.reduced;
+                if !self.motion.reduced {
+                    self.after(Tick::PhoneReveal, 230);
+                }
             }
             What::Clips => self.open_clips(),
             What::Home => {
@@ -1794,6 +1806,8 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.close_folder();
+        self.shown.phone_ready = false;
+        self.cancel(Tick::PhoneReveal);
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();

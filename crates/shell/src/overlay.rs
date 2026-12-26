@@ -111,6 +111,8 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    /// True once Start has finished its open animation so the Phone Link companion can slide out from behind it.
+    pub phone_ready: bool,
     /// Centered Start folder / Library category popup; sits in `Slot::Pop` above Start and below context menus (`Slot::Menu`).
     pub folder: Option<Panel>,
     pub menu: Option<Panel>,
@@ -507,11 +509,23 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        // Separate floating Phone Link companion glass panel beside Start with smooth slide-out from behind Start.
-        let want_phone = if panel.as_ref().is_some_and(|p| p.what == What::Start) && views::start::show_phone(st, cx.ctx) {
-            start_rect.map(|sr| {
+        // Separate floating Phone Link companion glass panel beside Start:
+        // waits until Start finishes opening (`shown.phone_ready`), clears the bar cleanly, and slides out from behind Start.
+        let start_box = self.bar.iter().find(|(_, s)| s.what == What::Start).map(|(_, s)| s.rect).or_else(|| self.pop.as_ref().filter(|s| s.what == What::Start).map(|s| s.rect));
+        let want_phone = if shown.phone_ready && panel.as_ref().is_some_and(|p| p.what == What::Start) && views::start::show_phone(st, cx.ctx) {
+            start_box.map(|sr| {
                 let x = (sr.right() + views::start::PHONE_GAP).min((cx.ctx.w - views::start::PHONE_W - layout::MARGIN).max(layout::MARGIN));
-                rect(x, sr.y, views::start::PHONE_W, sr.h)
+                let other_bars = places.iter().filter(|(i, _)| *i != Island::Pill);
+                let (y, h) = if bottom {
+                    let bar_top = other_bars.map(|(_, r)| r.y).fold(cx.ctx.h - layout::MARGIN, f32::min);
+                    let max_b = (bar_top - 10.0).min(sr.bottom());
+                    (sr.y, (max_b - sr.y).max(320.0))
+                } else {
+                    let bar_bot = other_bars.map(|(_, r)| r.bottom()).fold(layout::MARGIN, f32::max);
+                    let min_y = (bar_bot + 10.0).max(sr.y);
+                    (min_y, (sr.bottom() - min_y).max(320.0))
+                };
+                rect(x, y, views::start::PHONE_W, h)
             })
         } else {
             None
@@ -522,11 +536,17 @@ impl Overlay {
             }
             (None, Some(r)) => {
                 let mut s = Surface::new(&cx, &self.style, size, &What::Phone, r, (0.0, 0.5))?;
-                // Place physically behind Start (bars layer when Start expands from bar, panels layer when floating).
-                let host = if st.cfg.bar.floating_panels { &self.panels } else { &self.bars };
-                host.Children()?.InsertAtBottom(&s.glass.root)?;
+                // Place directly behind Start (above all other bar islands, never buried under the Apps bar).
+                if let Some(pop) = self.pop.as_ref().filter(|p| p.what == What::Start) {
+                    self.panels.Children()?.InsertBelow(&s.glass.root, &pop.glass.root)?;
+                } else if let Some((_, start_c)) = self.carriers.iter().find(|(i, _)| *i == Island::Pill) {
+                    self.bars.Children()?.InsertBelow(&s.glass.root, &start_c.visual)?;
+                } else {
+                    self.panels.Children()?.InsertAtBottom(&s.glass.root)?;
+                }
                 let rad = views::radius(&What::Phone, r.h) * self.scale;
-                let from_shape = smooth_compose::Shape { rect: px(rect(r.x - 28.0, r.y, r.w, r.h), self.scale), radius: rad };
+                let tucked_x = start_box.map_or(r.x - 160.0, |sr| sr.right() - r.w.min(180.0));
+                let from_shape = smooth_compose::Shape { rect: px(rect(tucked_x, r.y, r.w, r.h), self.scale), radius: rad };
                 let to_shape = smooth_compose::Shape { rect: px(r, self.scale), radius: rad };
                 s.morph_from = Some(from_shape);
                 s.glass.slide_in(from_shape, to_shape, motion.panel(), motion.popover())?;
@@ -536,7 +556,7 @@ impl Overlay {
                 let s = self.companion.take().unwrap();
                 let to_shape = s.morph_from.unwrap_or_else(|| {
                     let r = s.rect;
-                    smooth_compose::Shape { rect: px(rect(r.x - 28.0, r.y, r.w, r.h), self.scale), radius: views::radius(&What::Phone, r.h) * self.scale }
+                    smooth_compose::Shape { rect: px(rect(r.x - 160.0, r.y, r.w, r.h), self.scale), radius: views::radius(&What::Phone, r.h) * self.scale }
                 });
                 s.glass.slide_out(to_shape, motion.retreat(), motion.popover().mul_f32(0.85))?;
                 self.leaving.push((s, None));
