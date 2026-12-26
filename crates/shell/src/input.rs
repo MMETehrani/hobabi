@@ -603,9 +603,15 @@ impl App {
     fn drop_start_app(&mut self, n: usize, id: &str, x: f32, y: f32) {
         let Some((Slot::Pop, Some(place))) = self.screens[n].hit(&self.st, x, y) else { return };
         let Some(act) = self.screens[n].spot(Slot::Pop, place).map(|(s, _)| s.act.clone()) else { return };
-        let cur_folder = self.st.start_folder;
+        let cur_folder = self.st.open_start_folder();
         match act {
-            Act::StartFolderOpen(Some(target)) => {
+            Act::StartTabSelect(StartTab::Category(cat)) => {
+                let id = id.to_string();
+                self.set(move |c| {
+                    c.search.app_categories.insert(id.clone(), cat.clone());
+                });
+            }
+            Act::StartTabSelect(StartTab::Folder(target)) => {
                 let id = id.to_string();
                 self.set(move |c| {
                     if let Some(from) = cur_folder.filter(|f| *f != target) {
@@ -614,7 +620,7 @@ impl App {
                     smooth_core::start_layout::add_app(&mut c.bar.start_folders, target, &id);
                 });
             }
-            Act::StartFolderOpen(None) => {
+            Act::StartTabSelect(StartTab::Pinned) => {
                 if let Some(from) = cur_folder {
                     let id = id.to_string();
                     let base = self.st.pins().to_vec();
@@ -833,8 +839,8 @@ impl App {
                         self.set_field(Some(Field::Search));
                         self.dirty |= topic::VIEW;
                     }
-                    _ if self.panel() == Some(&What::Start) && self.st.start_folder.is_some() => {
-                        self.st.start_folder = None;
+                    _ if self.panel() == Some(&What::Start) && self.st.start_tab != StartTab::Pinned => {
+                        self.st.start_tab = StartTab::Pinned;
                         self.dirty |= topic::VIEW;
                     }
                     _ => self.close(true),
@@ -842,6 +848,25 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            VK_TAB if self.panel() == Some(&What::Start) && !searching && !menu && self.st.cfg.search.start_tabs => {
+                let list = crate::views::start::tabs(&self.st);
+                if list.len() > 1 {
+                    let cur = list.iter().position(|t| t.2 == self.st.start_tab).unwrap_or(0);
+                    let next = (cur + if shift { list.len() - 1 } else { 1 }) % list.len();
+                    self.st.start_tab = list[next].2.clone();
+                    self.dirty |= topic::VIEW;
+                }
+                return;
+            }
+            k if ctrl && self.panel() == Some(&What::Start) && !searching && !menu && self.st.cfg.search.start_tabs && (b'1' as u16..=b'9' as u16).contains(&k.0) => {
+                let list = crate::views::start::tabs(&self.st);
+                let idx = (k.0 - b'1' as u16) as usize;
+                if let Some((_, _, tab)) = list.get(idx) {
+                    self.st.start_tab = tab.clone();
+                    self.dirty |= topic::VIEW;
+                }
+                return;
+            }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {

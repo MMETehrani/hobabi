@@ -143,7 +143,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Home => ("home".into(), format!("{:?}:{}:{}", st.tab, st.google_list.as_deref().unwrap_or(""), st.todo_show_done)),
         What::Clips => ("clips".into(), format!("{:?}:{}", st.sort, st.clip_cat.as_deref().unwrap_or(""))),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}", st.start_folder)),
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}", st.start_tab)),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),

@@ -70,7 +70,15 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
-            if let Some(idx) = st.start_folder.filter(|idx| st.cfg.bar.start_folders.get(*idx).is_some_and(|f| f.apps.iter().any(|a| a == id))) {
+            if st.cfg.search.auto_categories {
+                let cur = st
+                    .app(id)
+                    .map(|a| smooth_core::categories::classify(&smooth_core::categories::AppMeta { id: &a.id, name: &a.name, target: &a.target }, &st.cfg.search.app_categories))
+                    .unwrap_or_else(|| "Other".into());
+                let lbl = format!("{}: {}", tr("Category"), crate::views::start::category_label(&cur));
+                v.push(i(crate::views::start::category_glyph(&cur), &lbl, Act::Open(What::Menu(Menu::StartAppCategories(id.clone())))));
+            }
+            if let Some(idx) = st.open_start_folder().filter(|idx| st.cfg.bar.start_folders.get(*idx).is_some_and(|f| f.apps.iter().any(|a| a == id))) {
                 v.push(i(g::CLOSE, tr("Remove from folder"), Act::StartFolderRemoveApp(idx, id.clone())));
             } else if !st.cfg.bar.start_folders.is_empty() {
                 v.push(None);
@@ -86,8 +94,29 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::StartAppCategories(id) => {
+            let cur = st
+                .app(id)
+                .map(|a| smooth_core::categories::classify(&smooth_core::categories::AppMeta { id: &a.id, name: &a.name, target: &a.target }, &st.cfg.search.app_categories))
+                .unwrap_or_else(|| "Other".into());
+            let mut v: Vec<Option<Item>> = smooth_core::categories::ALL
+                .iter()
+                .map(|&cat| {
+                    let glyph = if cur.eq_ignore_ascii_case(cat) { g::CHECK } else { crate::views::start::category_glyph(cat) };
+                    i(glyph, &crate::views::start::category_label(cat), Act::StartAppCategory(id.clone(), Some(cat.into())))
+                })
+                .collect();
+            if st.cfg.search.app_categories.contains_key(id) {
+                v.push(None);
+                v.push(i(g::RESTART, tr("Reset to automatic"), Act::StartAppCategory(id.clone(), None)));
+            }
+            v
+        }
         Menu::StartFolder(idx) => {
-            vec![i(g::FOLDER, tr("Open"), Act::StartFolderOpen(Some(*idx))), None, bad(g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))]
+            vec![i(g::FOLDER, tr("Open"), Act::StartTabSelect(StartTab::Folder(*idx))), None, bad(g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))]
+        }
+        Menu::StartCategory(cat) => {
+            vec![i(g::HIDE, tr("Hide category"), Act::StartCategoryToggle(cat.clone())), i(g::SETTINGS, tr("Manage categories…"), Act::Open(What::Settings(Page::Search)))]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.

@@ -1567,7 +1567,7 @@ impl App {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
-                self.st.start_folder = None;
+                self.st.start_tab = StartTab::Pinned;
                 self.st.start_folder_adding = false;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();

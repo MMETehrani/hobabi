@@ -103,6 +103,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-library" => {
+            st.start_tab = StartTab::Library;
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -465,6 +469,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    st.downloads_dir = Some(r"C:\Users\Ada\Downloads".into());
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,
@@ -489,7 +494,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
-        app("Microsoft.Windows.Explorer", "Explorer", ""),
+        app("Microsoft.Windows.Explorer", "File Explorer", ""),
         app("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Notepad", ""),
         app("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "Calculator", ""),
         app("Microsoft.Paint_8wekyb3d8bbwe!App", "Paint", ""),
@@ -497,6 +502,18 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app("MSEdge", "Microsoft Edge", ""),
         app("Notes", "Notes", ""),
         app("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Settings", ""),
+        app("Microsoft.VisualStudioCode", "Visual Studio Code", ""),
+        app("Docker.DockerForWindows.Settings", "Docker Desktop", ""),
+        app("Anysphere.Cursor", "Cursor", ""),
+        app("Microsoft.PowerShell_8wekyb3d8bbwe!App", "PowerShell", ""),
+        app("com.linear", "Linear", ""),
+        app("Claude_demo!Claude", "Claude", ""),
+        app("Chrome", "Google Chrome", ""),
+        app("Telegram.TelegramDesktop", "Telegram", ""),
+        app("com.squirrel.Figma.Figma", "Figma", ""),
+        app("Spotify", "Spotify", ""),
+        app("steam://rungameid/730", "Counter-Strike 2", ""),
+        app("C:\\v2rayN.exe", "v2rayN", ""),
     ];
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));

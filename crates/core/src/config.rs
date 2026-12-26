@@ -237,8 +237,22 @@ pub struct SearchCfg {
     /// Columns in Start pinned & all-apps grids (6–10).
     pub start_cols: u8,
     pub start_icon_size: StartIconSize,
-    /// Show folder category tabs at the top of Start.
+    /// Show category/folder tabs at the top of Start.
     pub start_tabs: bool,
+    /// Automatically categorize installed apps into Start tabs and App Library.
+    pub auto_categories: bool,
+    /// Show the App Library card tab inside Start.
+    pub library_tab: bool,
+    /// Show the Most Used apps section on Tab 1 of Start.
+    pub most_used: bool,
+    /// Show quick-action shortcut pills below the Start search box.
+    pub quick_actions: bool,
+    /// Auto-category names hidden from Start tabs and App Library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_categories: Vec<String>,
+    /// User overrides mapping `app_id -> category_name`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub app_categories: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -371,7 +385,21 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, start_cols: 8, start_icon_size: StartIconSize::Normal, start_tabs: true }
+        Self {
+            engine: Engine::Google,
+            files: true,
+            recent: true,
+            all_apps: true,
+            start_cols: 8,
+            start_icon_size: StartIconSize::Normal,
+            start_tabs: true,
+            auto_categories: true,
+            library_tab: true,
+            most_used: true,
+            quick_actions: true,
+            hidden_categories: vec![],
+            app_categories: BTreeMap::new(),
+        }
     }
 }
 impl Default for Alerts {

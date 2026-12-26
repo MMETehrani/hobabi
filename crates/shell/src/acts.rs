@@ -80,8 +80,8 @@ impl App {
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
             }
-            Act::StartFolderOpen(idx) => {
-                self.st.start_folder = idx;
+            Act::StartTabSelect(tab) => {
+                self.st.start_tab = tab;
                 self.st.start_folder_adding = false;
                 self.dirty |= topic::VIEW;
             }
@@ -92,10 +92,10 @@ impl App {
                 self.dirty |= topic::VIEW | topic::EDIT;
             }
             Act::StartFolderDelete(idx) => {
-                if self.st.start_folder == Some(idx) {
-                    self.st.start_folder = None;
-                } else if let Some(cur) = self.st.start_folder.filter(|c| *c > idx) {
-                    self.st.start_folder = Some(cur - 1);
+                match self.st.start_tab {
+                    StartTab::Folder(cur) if cur == idx => self.st.start_tab = StartTab::Pinned,
+                    StartTab::Folder(cur) if cur > idx => self.st.start_tab = StartTab::Folder(cur - 1),
+                    _ => {}
                 }
                 self.set(|c| {
                     smooth_core::start_layout::remove_folder(&mut c.bar.start_folders, idx);
@@ -109,6 +109,28 @@ impl App {
             Act::StartFolderRemoveApp(idx, id) => {
                 self.set(move |c| {
                     smooth_core::start_layout::remove_app(&mut c.bar.start_folders, idx, &id);
+                });
+            }
+            Act::StartAppCategory(id, cat) => {
+                self.set(move |c| match &cat {
+                    Some(name) => {
+                        c.search.app_categories.insert(id.clone(), name.clone());
+                    }
+                    None => {
+                        c.search.app_categories.remove(&id);
+                    }
+                });
+            }
+            Act::StartCategoryToggle(name) => {
+                if matches!(&self.st.start_tab, StartTab::Category(c) if c.eq_ignore_ascii_case(&name)) {
+                    self.st.start_tab = StartTab::Pinned;
+                }
+                self.set(move |c| {
+                    if let Some(pos) = c.search.hidden_categories.iter().position(|x| x.eq_ignore_ascii_case(&name)) {
+                        c.search.hidden_categories.remove(pos);
+                    } else {
+                        c.search.hidden_categories.push(name.clone());
+                    }
                 });
             }
             Act::ChooseStartLayout => {

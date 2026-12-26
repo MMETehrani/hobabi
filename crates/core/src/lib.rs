@@ -2,6 +2,7 @@
 pub mod agents;
 pub mod bt;
 pub mod calc;
+pub mod categories;
 pub mod codes;
 pub mod config;
 pub mod date;

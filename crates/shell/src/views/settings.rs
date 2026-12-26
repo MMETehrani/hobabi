@@ -294,10 +294,27 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.start_icon_size, search.start_icon_size; tr("Compact") => StartIconSize::Compact, tr("Normal") => StartIconSize::Normal, tr("Large") => StartIconSize::Large),
             );
-            l.toggle(tr("Show folder tabs"), tr("Switch between pinned folders at the top of Start"), cfg.search.start_tabs, |c| c.search.start_tabs ^= true);
+            l.toggle(tr("Show tabs"), tr("Switch between Pinned, Library, and categories with Tab"), cfg.search.start_tabs, |c| c.search.start_tabs ^= true);
+            l.toggle(tr("Auto-categorize apps"), tr("Group installed apps into automatic tabs"), cfg.search.auto_categories, |c| c.search.auto_categories ^= true);
+            if cfg.search.auto_categories {
+                l.toggle(tr("App Library tab"), tr("Show a card-based overview of all categories"), cfg.search.library_tab, |c| c.search.library_tab ^= true);
+            }
+            l.toggle(tr("Show most used apps"), tr("Highlights your most-used apps below Pinned"), cfg.search.most_used, |c| c.search.most_used ^= true);
+            l.toggle(tr("Show quick actions"), tr("Shortcuts below the search bar for tools and folders"), cfg.search.quick_actions, |c| c.search.quick_actions ^= true);
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.button(tr("Import layout"), tr("JSON file with folders and pinned apps"), tr("Choose file…"), Act::ChooseStartLayout);
+            if cfg.search.auto_categories {
+                l.section(tr("Categories"));
+                let metas: Vec<smooth_core::categories::AppMeta<'_>> = st.apps.iter().map(|a| smooth_core::categories::AppMeta { id: &a.id, name: &a.name, target: &a.target }).collect();
+                let counts = smooth_core::categories::counts(&metas, &cfg.search.app_categories);
+                for &cat in smooth_core::categories::ALL {
+                    let on = !cfg.search.hidden_categories.iter().any(|h| h.eq_ignore_ascii_case(cat));
+                    let n = counts.get(cat).copied().unwrap_or(0);
+                    let sub = if n == 0 { String::new() } else { format!("{n}") };
+                    l.switch(&crate::views::start::category_label(cat), &sub, on, Act::StartCategoryToggle(cat.into()));
+                }
+            }
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }

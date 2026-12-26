@@ -61,7 +61,9 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartAppCategories(String),
     StartFolder(usize),
+    StartCategory(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -99,6 +101,15 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum StartTab {
+    #[default]
+    Pinned,
+    Library,
+    Folder(usize),
+    Category(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -167,11 +178,13 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
-    StartFolderOpen(Option<usize>),
+    StartTabSelect(StartTab),
     StartFolderAddStart,
     StartFolderDelete(usize),
     StartFolderAddApp(usize, String),
     StartFolderRemoveApp(usize, String),
+    StartAppCategory(String, Option<String>),
+    StartCategoryToggle(String),
     ChooseStartLayout,
     Uninstall(String),
     HideApp(String),
@@ -467,7 +480,7 @@ pub struct State {
     pub sort: Sort,
     pub clip_cat: Option<String>,
     pub clip_cat_adding: bool,
-    pub start_folder: Option<usize>,
+    pub start_tab: StartTab,
     pub start_folder_adding: bool,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
@@ -558,7 +571,7 @@ impl State {
             sort: Sort::All,
             clip_cat: None,
             clip_cat_adding: false,
-            start_folder: None,
+            start_tab: StartTab::Pinned,
             start_folder_adding: false,
             selected: 0,
             screen_day: 0,
@@ -571,6 +584,12 @@ impl State {
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    pub fn open_start_folder(&self) -> Option<usize> {
+        match self.start_tab {
+            StartTab::Folder(i) => Some(i),
+            _ => None,
+        }
     }
     /// True when the user enabled desktop expansion and all normal windows are minimized.
     pub fn on_desktop(&self) -> bool {
