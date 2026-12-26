@@ -12,6 +12,7 @@ pub mod google;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
+pub mod peek;
 pub mod phone;
 pub mod quickadd;
 pub mod release;

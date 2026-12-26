@@ -232,10 +232,12 @@ impl App {
                 }
             }
             Act::Window(h) => {
+                self.peek(None);
                 self.close(false);
                 wins::activate(h);
             }
             Act::CloseWindow(h) if self.panel() == Some(&What::Switcher) => self.close_switch_window(h),
+            Act::Desktop => wins::toggle_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.after(Tick::Windows, 200);
