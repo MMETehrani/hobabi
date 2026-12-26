@@ -172,6 +172,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Status => tr("Clock and status"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
+        Island::Notifications => tr("Notifications"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),

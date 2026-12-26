@@ -24,6 +24,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
         }
         What::Widget(i) => match i {
+            Island::Notifications => {
+                let body_h = if st.notes.is_empty() { 148.0 } else { (st.notes.len() as f32 * 70.0).clamp(110.0, 440.0) };
+                (396.0, (PAD * 2.0 + 38.0 + body_h).min(max))
+            }
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (320.0, PAD * 2.0 + 28.0 + 92.0 + 8.0 + 48.0 + 8.0 + 54.0 + 20.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -68,6 +72,38 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::Notifications => {
+            let mut head = a.cut_top(30.0);
+            a.cut_top(8.0);
+            let set = head.cut_right(30.0).center(28.0, 28.0);
+            ui.icon_button(set, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Alerts))).tip = Some(tr("Settings").into());
+            if !st.notes.is_empty() {
+                head.cut_right(4.0);
+                let clr_lbl = tr("Clear everything");
+                let cw = (ui.p.measure(clr_lbl, 13.0, 600) + 24.0).clamp(84.0, 160.0);
+                ui.button(head.cut_right(cw).inset(0.0, 2.0), None, clr_lbl, Kind::Quiet, Act::NotesClear);
+            }
+            let title_str = tr("Notifications");
+            let tw = ui.p.measure(title_str, 16.0, 600) + 6.0;
+            ui.text(title_str, head.cut_left(tw), 16.0, 600, c.text);
+            if !st.notes.is_empty() {
+                head.cut_left(6.0);
+                let cnt = st.notes.len().to_string();
+                let cw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(24.0);
+                let cr = head.cut_left(cw).center(cw, 20.0);
+                ui.p.fill(cr, 10.0, c.accent.alpha(0.18));
+                ui.center(&cnt, cr, 11.0, 600, c.accent);
+            }
+            if st.notes_denied {
+                ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
+                let b = rect(a.cx() - 80.0, a.bottom() - 38.0, 160.0, 32.0);
+                ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
+            } else if st.notes.is_empty() {
+                ui.empty(a, g::BELL, tr("No notifications"), tr("Enjoy the quiet"));
+            } else {
+                ui.out.body = Some((a, st.notes.len() as f32 * 70.0));
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -513,8 +549,25 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool) {
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
-    let st = ui.st;
+    let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Notifications) {
+        for n in &st.notes {
+            let mut r = a.cut_top(70.0).inset(0.0, 3.0);
+            ui.p.fill(r, 14.0, c.card);
+            ui.p.stroke(r, 14.0, 1.0, c.line);
+            ui.spot(r, &format!("{}: {}. {}", n.app, n.title, n.body), 14.0, Act::NoteOpen(n.id));
+            r.cut_left(10.0);
+            ui.sender(n, r.cut_left(36.0).center(34.0, 34.0));
+            r.cut_left(10.0);
+            ui.icon_button(r.cut_right(32.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+            ui.right(&super::home::ago(st, n.at), rect(r.right() - 62.0, r.y + 8.0, 58.0, 16.0), 11.0, 400, c.faint);
+            ui.text(&n.title, rect(r.x, r.y + 7.0, (r.w - 66.0).max(40.0), 19.0), 13.0, 600, c.text);
+            let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+            ui.p.text(&body, rect(r.x, r.y + 27.0, r.w - 4.0, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
+        }
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {

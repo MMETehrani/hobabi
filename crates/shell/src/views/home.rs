@@ -5,9 +5,8 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::color::Color;
-use smooth_core::config::Calendar;
+use smooth_core::config::{Calendar, Island};
 use smooth_core::date::{clock, countdown, minutes, persian_digits, span, Date, JalaliDate};
-use smooth_core::google::GoogleTask;
 use smooth_core::i18n::{capital, jalali_long_date, jalali_month, jalali_month_title, jalali_weekday_short, long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
@@ -21,10 +20,12 @@ const TIMELINE_H: f32 = 224.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
+    // When Notifications has its own dedicated island on the bar, keep Home clean without a redundant Notifications tab.
+    let show_notes = h.notifications && !st.cfg.bar.order.contains(&Island::Notifications);
     if h.calendar && h.calendar_tab {
-        [(true, Tab::Calendar), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.stash, Tab::Stash)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+        [(true, Tab::Calendar), (h.todo, Tab::Todo), (show_notes, Tab::Notes), (h.stash, Tab::Stash)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
     } else {
-        [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+        [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (show_notes, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
     }
 }
 /// The tab on show; the chosen one may have been switched off.
@@ -98,44 +99,83 @@ fn calendar_body_height(st: &State, sh: &Shared, w: f32) -> f32 {
     }
 }
 
-fn visible_google_tasks(st: &State) -> Vec<(usize, &GoogleTask)> {
-    let mut active = vec![];
-    let mut done = vec![];
+struct TodoRow<'a> {
+    key: String,
+    title: &'a str,
+    notes: &'a str,
+    due: Option<Date>,
+    done: bool,
+    toggle_act: Act,
+    delete_act: Act,
+    is_google: bool,
+}
+
+fn collect_todos(st: &State) -> (Vec<TodoRow<'_>>, Vec<TodoRow<'_>>) {
+    let (mut active, mut completed) = (vec![], vec![]);
     for (i, t) in st.google_tasks.iter().enumerate() {
         if let Some(lid) = &st.google_list {
             if &t.list_id != lid {
                 continue;
             }
         }
+        let row = TodoRow {
+            key: format!("g:{}", t.id),
+            title: &t.title,
+            notes: &t.notes,
+            due: t.due,
+            done: t.done,
+            toggle_act: Act::GoogleTaskDone(i),
+            delete_act: Act::GoogleTaskDelete(i),
+            is_google: true,
+        };
         if t.done {
-            if st.todo_show_done {
-                done.push((i, t));
-            }
+            completed.push(row);
         } else {
-            active.push((i, t));
+            active.push(row);
         }
     }
-    active.extend(done);
-    active
+    for (i, t) in st.todos.iter().enumerate() {
+        let row = TodoRow { key: format!("l:{i}"), title: &t.text, notes: "", due: None, done: t.done, toggle_act: Act::TodoDone(i), delete_act: Act::TodoDelete(i), is_google: false };
+        if t.done {
+            completed.push(row);
+        } else {
+            active.push(row);
+        }
+    }
+    (active, completed)
 }
+
 fn todo_has_bar(st: &State) -> bool {
     st.google_connected || !st.google_lists.is_empty()
 }
-fn task_row_height(notes: &str) -> f32 {
-    if notes.is_empty() {
-        36.0
-    } else {
-        48.0
+fn todo_card_height(sh: &Shared, item: &TodoRow<'_>, expanded: bool, w: f32) -> f32 {
+    if !expanded {
+        return if item.notes.is_empty() { 46.0 } else { 60.0 };
     }
+    let inner_w = (w - 58.0).max(120.0);
+    let title_h = sh.measure(item.title, 13.5, 600, Some(inner_w)).1.clamp(20.0, 62.0);
+    let mut h = 14.0 + title_h + 10.0 + 30.0 + 12.0;
+    if !item.notes.is_empty() {
+        let note = item.notes.replace('\n', " ");
+        let nh = sh.measure(&note, 12.0, 400, Some((inner_w - 16.0).max(80.0))).1.clamp(18.0, 84.0);
+        h += 6.0 + nh + 14.0;
+    }
+    h.ceil() + 6.0
 }
 fn body_height(st: &State, sh: &Shared, on: Tab, w: f32) -> f32 {
     match on {
         Tab::Calendar => calendar_body_height(st, sh, w),
         Tab::Stash => st.stash.items.len() as f32 * 46.0 + 34.0,
         Tab::Todo => {
-            let g: f32 = visible_google_tasks(st).iter().map(|(_, t)| task_row_height(&t.notes)).sum();
-            let l: f32 = st.todos.iter().filter(|t| st.todo_show_done || !todo_has_bar(st) || !t.done).count() as f32 * 36.0;
-            g + l
+            let (active, completed) = collect_todos(st);
+            let mut h: f32 = active.iter().map(|t| todo_card_height(sh, t, st.selected_todo.as_deref() == Some(t.key.as_str()), w)).sum();
+            if !completed.is_empty() {
+                h += 38.0;
+                if st.todo_show_done {
+                    h += completed.iter().map(|t| todo_card_height(sh, t, st.selected_todo.as_deref() == Some(t.key.as_str()), w)).sum::<f32>();
+                }
+            }
+            h + 6.0
         }
         Tab::Notes => st.notes.len() as f32 * 62.0 + 34.0,
     }
@@ -436,7 +476,10 @@ fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Calendar => st.agenda(st.day).len(),
         Tab::Stash => st.stash.items.len(),
-        Tab::Todo => visible_google_tasks(st).len() + st.todos.iter().filter(|t| st.todo_show_done || !todo_has_bar(st) || !t.done).count(),
+        Tab::Todo => {
+            let (active, completed) = collect_todos(st);
+            active.len() + completed.len()
+        }
         Tab::Notes => st.notes.len(),
     }
 }
@@ -464,6 +507,113 @@ fn due_label(st: &State, d: Date) -> String {
         let short = m.chars().take(3).collect::<String>();
         format!("{short} {}", d.d)
     }
+}
+
+/// Friendly task card: clicking ONLY the circular checkbox toggles done; clicking the card body expands notes & actions.
+fn draw_todo_card(ui: &mut Ui, a: &mut Rect, item: &TodoRow<'_>) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let expanded = st.selected_todo.as_deref() == Some(item.key.as_str());
+    let h = todo_card_height(ui.p.shared(), item, expanded, a.w);
+    let outer = a.cut_top(h);
+    let card = outer.inset(0.0, 3.0);
+    let bg = if item.done { c.well } else { c.card };
+    ui.p.fill(card, 12.0, bg);
+    if expanded {
+        ui.p.stroke(card, 12.0, 1.2, c.accent.alpha(0.75));
+    } else if !item.done {
+        ui.p.stroke(card, 12.0, 1.0, c.line);
+    }
+
+    // Separate click zones: left 38px is ONLY the checkbox; the rest of the card expands/collapses details.
+    let mut r = card;
+    let check_zone = r.cut_left(38.0);
+    let cb_hit = rect(check_zone.x + 2.0, check_zone.y + 4.0, check_zone.w - 4.0, (check_zone.h - 8.0).min(36.0));
+    let cb = cb_hit.center(20.0, 20.0);
+    if item.done {
+        ui.p.fill(cb, 10.0, c.accent);
+        ui.p.icon(g::CHECK, cb, 11.5, c.on_accent);
+    } else {
+        ui.p.stroke(cb, 10.0, 1.8, if item.is_google { c.accent } else { c.dim });
+    }
+    let cs = ui.spot(cb_hit, if item.done { tr("Restore") } else { tr("Mark done") }, 10.0, item.toggle_act.clone());
+    cs.role = Role::Toggle(item.done);
+    cs.tip = Some(if item.done { tr("Restore") } else { tr("Mark done") }.into());
+
+    if !expanded {
+        let mut body = r.inset(0.0, 2.0);
+        let del_r = body.cut_right(30.0).center(24.0, 24.0);
+        let mut due_w = 0.0;
+        let due_badge = item.due.map(|due| {
+            let lbl = due_label(st, due);
+            let w = (ui.p.measure(&lbl, 11.0, 600) + 14.0).clamp(44.0, 96.0);
+            due_w = w + 6.0;
+            (due, lbl, w)
+        });
+        let hit_body = rect(body.x, card.y, body.w, card.h);
+        ui.spot(hit_body, item.title, 12.0, Act::TodoSelect(Some(item.key.clone())));
+        ui.icon_button(del_r, g::CLOSE, tr("Delete"), item.delete_act.clone()).tip = Some(tr("Delete").into());
+        if let Some((due, lbl, w)) = due_badge {
+            let badge = body.cut_right(w).center(w, 20.0);
+            let (bg, fg) = if !item.done && due < today {
+                (c.bad.alpha(0.18), c.bad)
+            } else if !item.done && due == today {
+                (c.accent.alpha(0.18), c.accent)
+            } else {
+                (c.track, c.dim)
+            };
+            ui.p.fill(badge, 7.0, bg);
+            ui.center(&lbl, badge, 11.0, 600, fg);
+            body.cut_right(6.0);
+        }
+        let col = if item.done { c.dim } else { c.text };
+        if item.notes.is_empty() {
+            ui.text(item.title, body, 13.0, if item.done { 400 } else { 500 }, col);
+        } else {
+            ui.text(item.title, rect(body.x, body.y + 6.0, body.w, 19.0), 13.0, if item.done { 400 } else { 500 }, col);
+            let note = item.notes.replace('\n', " ");
+            ui.text(&note, rect(body.x, body.y + 27.0, body.w, 16.0), 11.5, 400, c.faint);
+        }
+        return;
+    }
+
+    // Expanded view: full wrapped title, full notes card, due badge, and explicit Done/Restore + Delete actions.
+    let mut inner = rect(r.x, card.y + 8.0, (r.w - 12.0).max(80.0), card.h - 16.0);
+    let title_h = ui.p.shared().measure(item.title, 13.5, 600, Some(inner.w)).1.clamp(20.0, 62.0);
+    let title_r = inner.cut_top(title_h);
+    ui.spot(title_r, item.title, 8.0, Act::TodoSelect(None));
+    ui.p.text(item.title, title_r, smooth_compose::TextStyle { size: 13.5, weight: 600, align: Align::Left, color: if item.done { c.dim } else { c.text }, wrap: true });
+
+    if !item.notes.is_empty() {
+        inner.cut_top(6.0);
+        let note = item.notes.replace('\n', " ");
+        let nh = ui.p.shared().measure(&note, 12.0, 400, Some((inner.w - 16.0).max(80.0))).1.clamp(18.0, 84.0);
+        let nbox = inner.cut_top(nh + 14.0);
+        ui.p.fill(nbox, 9.0, if c.dark { Color::BLACK.alpha(0.22) } else { c.track });
+        ui.p.text(&note, nbox.inset(8.0, 7.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+    }
+
+    inner.cut_top(10.0);
+    let mut acts = inner.cut_top(28.0);
+    let toggle_lbl = if item.done { tr("Restore") } else { tr("Mark done") };
+    let tw = (ui.p.measure(toggle_lbl, 13.0, 600) + 46.0).clamp(108.0, 160.0);
+    ui.button(acts.cut_left(tw), Some(if item.done { g::RESTART } else { g::CHECK }), toggle_lbl, if item.done { Kind::Normal } else { Kind::Primary }, item.toggle_act.clone());
+    acts.cut_left(8.0);
+    if let Some(due) = item.due {
+        let lbl = due_label(st, due);
+        let dw = (ui.p.measure(&lbl, 11.0, 600) + 16.0).clamp(48.0, 100.0);
+        let badge = acts.cut_left(dw).center(dw, 22.0);
+        let (bg, fg) = if !item.done && due < today {
+            (c.bad.alpha(0.18), c.bad)
+        } else if !item.done && due == today {
+            (c.accent.alpha(0.18), c.accent)
+        } else {
+            (c.track, c.dim)
+        };
+        ui.p.fill(badge, 8.0, bg);
+        ui.center(&lbl, badge, 11.0, 600, fg);
+    }
+    ui.icon_button(acts.cut_right(28.0).center(26.0, 26.0), g::DELETE, tr("Delete"), item.delete_act.clone()).tip = Some(tr("Delete").into());
 }
 
 pub fn body(ui: &mut Ui) {
@@ -510,66 +660,32 @@ pub fn body(ui: &mut Ui) {
             ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
-            let today = st.today();
-            for (i, t) in visible_google_tasks(st) {
-                let h = task_row_height(&t.notes);
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.title, 10.0, Act::GoogleTaskDone(i));
-                s.role = Role::Toggle(t.done);
-                r.cut_left(8.0);
-                let b = r.cut_left(20.0).center(18.0, 18.0);
-                if t.done {
-                    ui.p.fill(b, 6.0, c.accent);
-                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
-                } else {
-                    ui.p.stroke(b, 6.0, 1.6, c.accent);
-                }
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(28.0).center(24.0, 24.0), g::CLOSE, tr("Delete"), Act::GoogleTaskDelete(i));
-                if let Some(due) = t.due {
-                    let lbl = due_label(st, due);
-                    let w = (ui.p.measure(&lbl, 11.0, 600) + 14.0).clamp(44.0, 96.0);
-                    let badge = r.cut_right(w).center(w, 20.0);
-                    let (bg, fg) = if !t.done && due < today {
-                        (c.bad.alpha(0.18), c.bad)
-                    } else if !t.done && due == today {
-                        (c.accent.alpha(0.18), c.accent)
-                    } else {
-                        (c.track, c.dim)
-                    };
-                    ui.p.fill(badge, 7.0, bg);
-                    ui.center(&lbl, badge, 11.0, 600, fg);
-                    r.cut_right(6.0);
-                }
-                if t.notes.is_empty() {
-                    ui.text(&t.title, r, 13.0, 400, if t.done { c.faint } else { c.text });
-                } else {
-                    ui.text(&t.title, rect(r.x, r.y + 5.0, r.w, 19.0), 13.0, 500, if t.done { c.faint } else { c.text });
-                    let note = t.notes.replace('\n', " ");
-                    ui.text(&note, rect(r.x, r.y + 25.0, r.w, 16.0), 11.5, 400, c.dim);
-                }
+            let (active, completed) = collect_todos(st);
+            for item in &active {
+                draw_todo_card(ui, &mut a, item);
             }
-            for (i, t) in st.todos.iter().enumerate() {
-                if todo_has_bar(st) && !st.todo_show_done && t.done {
-                    continue;
+            if !completed.is_empty() {
+                a.cut_top(6.0);
+                let mut hdr = a.cut_top(30.0);
+                ui.spot(hdr, tr("Completed"), 10.0, Act::TodoToggleDoneFilter).role = Role::Toggle(st.todo_show_done);
+                hdr.cut_left(6.0);
+                ui.p.icon(if st.todo_show_done { g::DOWN } else { g::RIGHT }, hdr.cut_left(16.0), 10.5, c.dim);
+                hdr.cut_left(6.0);
+                let lbl = tr("Completed");
+                let lw = ui.p.measure(lbl, 12.5, 600) + 6.0;
+                ui.text(lbl, hdr.cut_left(lw), 12.5, 600, c.dim);
+                hdr.cut_left(4.0);
+                let cnt = completed.len().to_string();
+                let cw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(22.0);
+                let cr = hdr.cut_left(cw).center(cw, 19.0);
+                ui.p.fill(cr, 9.5, c.track);
+                ui.center(&cnt, cr, 11.0, 600, c.dim);
+                a.cut_top(2.0);
+                if st.todo_show_done {
+                    for item in &completed {
+                        draw_todo_card(ui, &mut a, item);
+                    }
                 }
-                let h = 36.0;
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
-                s.role = Role::Toggle(t.done);
-                r.cut_left(8.0);
-                let b = r.cut_left(20.0).center(18.0, 18.0);
-                if t.done {
-                    ui.p.fill(b, 6.0, c.accent);
-                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
-                } else {
-                    ui.p.stroke(b, 6.0, 1.6, c.faint);
-                }
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(28.0).center(24.0, 24.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
-                ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
             }
         }
         Tab::Notes => {

@@ -126,6 +126,13 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Notifications => {
+            if st.notes.is_empty() {
+                tr("No notifications").into()
+            } else {
+                format!("{} {}", st.notes.len(), tr("Notifications"))
+            }
+        }
         _ => String::new(),
     }
 }
@@ -158,6 +165,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
+        Island::Notifications => w("Notifications"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
@@ -349,6 +357,50 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::Notifications => {
+            if st.notes.is_empty() {
+                // Sleek compact circular bell bubble when quiet; morphs wider when notifications arrive.
+                f.x = (f.h - 20.0) / 2.0;
+                f.add(20.0, |ui, r| ui.p.icon(g::BELL, r, 15.0, c.dim));
+                f.x += (f.h - 20.0) / 2.0;
+                return;
+            }
+            // Collect up to 3 distinct sender apps from the newest notifications.
+            let mut senders: Vec<smooth_platform::notify::Note> = vec![];
+            for n in &st.notes {
+                let key = st.sender(n);
+                if !senders.iter().any(|x| st.sender(x) == key) {
+                    senders.push(n.clone());
+                    if senders.len() == 3 {
+                        break;
+                    }
+                }
+            }
+            let icon_sz = 22.0;
+            let step = 15.0;
+            let stack_w = icon_sz + (senders.len().saturating_sub(1)) as f32 * step;
+            f.add(stack_w, |ui, r| {
+                // Draw back-to-front so the newest app icon sits crisply on top.
+                for (idx, n) in senders.iter().enumerate().rev() {
+                    let x = r.x + idx as f32 * step;
+                    let ir = rect(x, r.cy() - icon_sz / 2.0, icon_sz, icon_sz);
+                    if idx + 1 < senders.len() {
+                        // Subtle dark ring cutout between overlapping icons for crisp iOS/macOS stacking.
+                        ui.p.fill(ir.inset(-1.8, -1.8), 8.5, c.solid.alpha(0.92));
+                    }
+                    let app_id = st.sender(n);
+                    if !app_id.is_empty() {
+                        let key = st.cfg.bar.icons.get(&app_id).map_or(app_id.as_str(), |s| s.as_str());
+                        ui.picture_rounded(&IconRef::App(key.into()), ir, 6.5);
+                    } else {
+                        ui.p.fill(ir, 6.5, c.accent.alpha(0.2));
+                        ui.p.icon(g::BELL, ir, 12.0, c.accent);
+                    }
+                }
+            });
+            f.gap(8.0);
+            f.text(&st.notes.len().to_string(), 13.0, 700, c.text);
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -827,29 +879,41 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(16.0);
         }
         Pill::Next => {
-            let Some((e, ongoing)) = st.pill_event() else { return };
+            let Some((e, kind)) = st.pill_event() else { return };
             let col = e.color.unwrap_or(c.accent);
             f.gap(14.0);
-            if ongoing {
-                f.add(16.0, |ui, r| {
-                    ui.p.circle(r.cx(), r.cy(), 7.0, col.alpha(0.26));
-                    ui.p.circle(r.cx(), r.cy(), 3.8, col);
-                });
-                f.gap(8.0);
-                let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
-                f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
-                f.gap(8.0);
-                let left = ((e.end - st.now + 59) / 60).max(1);
-                let tag = if e.end > e.start { format!("{left} min {}", tr("left")) } else { tr("now").to_string() };
-                f.text(&tag, 12.0, 600, col);
-            } else {
-                let min = ((e.start - st.now + 59) / 60).max(1);
-                f.icon(g::CALENDAR, 15.0, col);
-                f.gap(10.0);
-                let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
-                f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
-                f.gap(8.0);
-                f.text(&format!("{} {min} min", tr("in")), 12.5, 400, c.dim);
+            match kind {
+                PillEventKind::Ongoing => {
+                    f.add(16.0, |ui, r| {
+                        ui.p.circle(r.cx(), r.cy(), 7.0, col.alpha(0.26));
+                        ui.p.circle(r.cx(), r.cy(), 3.8, col);
+                    });
+                    f.gap(8.0);
+                    let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    let left = ((e.end - st.now + 59) / 60).max(1);
+                    let tag = if e.end > e.start { format!("{left} min {}", tr("left")) } else { tr("now").to_string() };
+                    f.text(&tag, 12.0, 600, col);
+                }
+                PillEventKind::NextToday => {
+                    let min = ((e.start - st.now + 59) / 60).max(1);
+                    f.icon(g::CALENDAR, 15.0, col);
+                    f.gap(10.0);
+                    let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    let tag = if min < 60 { format!("{} {min} min", tr("in")) } else { st.clock(minutes(e.start)) };
+                    f.text(&tag, 12.5, 500, c.dim);
+                }
+                PillEventKind::AllDayToday => {
+                    f.icon(g::CALENDAR, 15.0, col);
+                    f.gap(10.0);
+                    let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    f.text(tr("Today"), 12.0, 500, col);
+                }
             }
             f.gap(16.0);
         }

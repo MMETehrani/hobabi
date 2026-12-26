@@ -83,6 +83,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-notifs" => What::Island(Island::Notifications),
         "home" => {
             st.tab = Tab::Calendar;
             st.cfg.home.timeline = false;
@@ -96,6 +97,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "todo" => {
             st.tab = Tab::Todo;
+            st.todo_show_done = true;
+            st.selected_todo = st.google_tasks.first().map(|t| format!("g:{}", t.id));
             What::Home
         }
         "notes" => {
@@ -463,7 +466,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Notifications, Island::Ai, Island::Disk];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];

@@ -598,4 +598,7 @@ Move left = Przesuń w lewo
 Move right = Przesuń w prawo
 Folder name = Nazwa folderu
 Drag apps to reorder or drop outside to remove = Przeciągnij, aby zmienić kolejność lub upuść poza oknem, aby usunąć
+Completed = Ukończone
+Mark done = Oznacz jako ukończone
+Restore = Przywróć
 Show the categorized App Library alongside Pinned (switch with Tab) = Pokazuje skategoryzowaną Bibliotekę aplikacji obok Przypiętych (przełączanie Tab)

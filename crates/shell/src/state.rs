@@ -21,6 +21,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// How a featured calendar event in the Pill relates to right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PillEventKind {
+    Ongoing,
+    NextToday,
+    AllDayToday,
+}
+
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -263,6 +271,7 @@ pub enum Act {
     GoogleDisconnect,
     GoogleList(Option<String>),
     TodoToggleDoneFilter,
+    TodoSelect(Option<String>),
     GoogleTaskDone(usize),
     GoogleTaskDelete(usize),
     /// Ask for a new version now.
@@ -460,6 +469,8 @@ pub struct State {
     pub google_connected: bool,
     pub google_list: Option<String>,
     pub todo_show_done: bool,
+    /// Currently expanded task key (`"g:<id>"` or `"l:<idx>"`) in the To-do tab.
+    pub selected_todo: Option<String>,
     pub selected_event: Option<(i64, String)>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
@@ -563,6 +574,7 @@ impl State {
             google_connected: false,
             google_list: None,
             todo_show_done: false,
+            selected_todo: None,
             selected_event: None,
             own: vec![],
             todos: vec![],
@@ -708,15 +720,20 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// Ongoing timed event right now, or the next one starting within the hour.
-    /// Returns `(event, ongoing)`.
-    pub fn pill_event(&self) -> Option<(&Event, bool)> {
-        let mut all: Vec<&Event> = self.events.iter().chain(self.google_events.iter()).filter(|e| !e.all_day).collect();
-        all.sort_by_key(|e| e.start);
-        if let Some(e) = all.iter().copied().find(|e| e.start <= self.now && e.end.max(e.start + 60) > self.now) {
-            return Some((e, true));
+    /// Event to feature in the Pill when idle, by strict user priority:
+    /// 1. Ongoing timed event right now
+    /// 2. Next upcoming timed event today
+    /// 3. Today's all-day event
+    /// 4. None (falls back to greeting)
+    pub fn pill_event(&self) -> Option<(AgendaItem, PillEventKind)> {
+        let list = self.agenda(self.today());
+        if let Some(e) = list.iter().find(|e| !e.all_day && e.start <= self.now && e.end.max(e.start + 60) > self.now) {
+            return Some((e.clone(), PillEventKind::Ongoing));
         }
-        all.into_iter().find(|e| e.start > self.now && e.start <= self.now + 3600).map(|e| (e, false))
+        if let Some(e) = list.iter().find(|e| !e.all_day && e.start > self.now) {
+            return Some((e.clone(), PillEventKind::NextToday));
+        }
+        list.into_iter().find(|e| e.all_day).map(|e| (e, PillEventKind::AllDayToday))
     }
     /// Events of one day, own ones included, in chronological order.
     pub fn agenda(&self, day: Date) -> Vec<AgendaItem> {
@@ -770,5 +787,34 @@ mod tests {
             assert_eq!((v.len(), v[0].start, v[0].end), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+
+    #[test]
+    fn pill_event_priority_works() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });
+        let d = Date::new(2026, 12, 26);
+        st.now = d.at(13 * 60); // 13:00
+        let all_day = Event { title: "National Day".into(), start: d.at(0), end: d.add(1).at(0), all_day: true, ..Default::default() };
+        let later = Event { title: "Web Class".into(), start: d.at(18 * 60), end: d.at(19 * 60 + 30), ..Default::default() };
+        let ongoing = Event { title: "Standup".into(), start: d.at(12 * 60 + 45), end: d.at(13 * 60 + 15), ..Default::default() };
+
+        // 1. All-day only -> AllDayToday
+        st.events = vec![all_day.clone()];
+        let (e, k) = st.pill_event().unwrap();
+        assert_eq!((e.title.as_str(), k), ("National Day", PillEventKind::AllDayToday));
+
+        // 2. Upcoming later today beats all-day
+        st.events = vec![all_day.clone(), later.clone()];
+        let (e, k) = st.pill_event().unwrap();
+        assert_eq!((e.title.as_str(), k), ("Web Class", PillEventKind::NextToday));
+
+        // 3. Ongoing right now beats upcoming and all-day
+        st.events = vec![all_day, later, ongoing];
+        let (e, k) = st.pill_event().unwrap();
+        assert_eq!((e.title.as_str(), k), ("Standup", PillEventKind::Ongoing));
+
+        // 4. Nothing today -> None (falls back to greeting)
+        st.events.clear();
+        assert!(st.pill_event().is_none());
     }
 }

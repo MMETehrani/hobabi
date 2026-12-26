@@ -292,6 +292,9 @@ impl App {
             Act::TodoDone(i) => {
                 if let Some(t) = self.st.todos.get_mut(i) {
                     t.done ^= true;
+                    if t.done {
+                        self.st.todo_show_done = true;
+                    }
                 }
                 self.todos_changed();
             }
@@ -299,6 +302,7 @@ impl App {
                 if i < self.st.todos.len() {
                     self.st.todos.remove(i);
                 }
+                self.st.selected_todo = None;
                 self.todos_changed();
             }
             Act::Agent(id) => {
@@ -532,9 +536,20 @@ impl App {
                 self.st.todo_show_done ^= true;
                 self.dirty |= topic::VIEW | topic::LISTS;
             }
+            Act::TodoSelect(key) => {
+                if self.st.selected_todo == key {
+                    self.st.selected_todo = None;
+                } else {
+                    self.st.selected_todo = key;
+                }
+                self.dirty |= topic::VIEW | topic::LISTS;
+            }
             Act::GoogleTaskDone(i) => {
                 if let Some(t) = self.st.google_tasks.get_mut(i) {
                     t.done ^= true;
+                    if t.done {
+                        self.st.todo_show_done = true;
+                    }
                     let (list_id, id, title, done) = (t.list_id.clone(), t.id.clone(), t.title.clone(), t.done);
                     jobs::google_toggle_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), list_id, id, title, done);
                     self.dirty |= topic::LISTS;
@@ -543,6 +558,7 @@ impl App {
             Act::GoogleTaskDelete(i) => {
                 if i < self.st.google_tasks.len() {
                     let t = self.st.google_tasks.remove(i);
+                    self.st.selected_todo = None;
                     jobs::google_delete_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), t.list_id, t.id);
                     self.dirty |= topic::LISTS;
                 }
