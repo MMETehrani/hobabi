@@ -365,9 +365,6 @@ fn todo_bar(ui: &mut Ui, mut r: Rect) {
     let dw = (ui.p.measure(&done_lbl, 11.5, 600) + 18.0).clamp(52.0, 96.0);
     let dr = r.cut_right(dw).inset(0.0, 1.0);
     ui.p.fill(dr, 9.0, if st.todo_show_done { c.accent.alpha(0.22) } else { c.track });
-    if st.todo_show_done {
-        ui.p.stroke(dr, 9.0, 1.0, c.accent);
-    }
     ui.center(&done_lbl, dr, 11.5, 600, if st.todo_show_done { c.accent } else { c.dim });
     ui.spot(dr, &done_lbl, 9.0, Act::TodoToggleDoneFilter).role = Role::Toggle(st.todo_show_done);
     r.cut_right(6.0);
@@ -530,13 +527,14 @@ fn draw_todo_card(ui: &mut Ui, a: &mut Rect, item: &TodoRow<'_>) {
     let h = todo_card_height(ui.p.shared(), item, expanded, a.w);
     let outer = a.cut_top(h);
     let card = outer.inset(0.0, 3.0);
-    let bg = if item.done { c.well } else { c.card };
+    let bg = if expanded {
+        c.raised
+    } else if item.done {
+        c.well
+    } else {
+        c.card
+    };
     ui.p.fill(card, 12.0, bg);
-    if expanded {
-        ui.p.stroke(card, 12.0, 1.2, c.accent.alpha(0.75));
-    } else if !item.done {
-        ui.p.stroke(card, 12.0, 1.0, c.line);
-    }
 
     // Separate click zones: left 38px is ONLY the checkbox; the rest of the card expands/collapses details.
     let mut r = card;
@@ -851,10 +849,17 @@ fn draw_agenda_list_body(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem], clamp: 
         let ongoing = !item.all_day && item.start <= st.now && item.end.max(item.start + 60) > st.now;
         let selected = is_selected_event(st, item);
         let ev_col = item.color.unwrap_or(c.accent);
-        ui.p.fill(r, 12.0, if ongoing { ev_col.alpha(0.15) } else { c.card });
-        if selected {
-            ui.p.stroke(r, 12.0, 1.2, ev_col.alpha(0.8));
-        }
+        ui.p.fill(
+            r,
+            12.0,
+            if selected {
+                c.raised
+            } else if ongoing {
+                ev_col.alpha(0.15)
+            } else {
+                c.card
+            },
+        );
         ui.spot(r, &item.title, 12.0, Act::EventSelect(Some((item.start, item.title.clone()))));
         ui.p.fill(rect(r.x + 7.0, r.y + 7.0, 3.8, r.h - 14.0), 1.9, if past { c.faint } else { ev_col });
         r.cut_left(18.0);
@@ -930,11 +935,8 @@ fn draw_timeline_body(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem], clamp: boo
             let col = item.color.unwrap_or(c.accent);
             let sel = is_selected_event(st, item);
             let mut r = a.cut_top(34.0).inset(0.0, 2.0);
-            ui.p.fill(r, 10.0, col.alpha(if sel { 0.28 } else { 0.16 }));
+            ui.p.fill(r, 10.0, col.alpha(if sel { 0.30 } else { 0.16 }));
             ui.p.fill(rect(r.x + 5.0, r.y + 5.0, 3.5, r.h - 10.0), 1.7, col);
-            if sel {
-                ui.p.stroke(r, 10.0, 1.2, col);
-            }
             ui.spot(r, &item.title, 10.0, Act::EventSelect(Some((item.start, item.title.clone()))));
             r.cut_left(15.0);
             let tag_w = ui.p.measure(tr("All day"), 10.5, 600) + 14.0;
@@ -1016,11 +1018,8 @@ fn draw_timeline_body(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem], clamp: boo
             let r = rect(track_x + lane as f32 * (col_w + 5.0), y0, col_w, bh);
             let col = e.color.unwrap_or(c.accent);
             let sel = is_selected_event(st, e);
-            ui.p.fill(r, 8.0, col.alpha(if sel { 0.34 } else { 0.20 }));
+            ui.p.fill(r, 8.0, col.alpha(if sel { 0.36 } else { 0.20 }));
             ui.p.fill(rect(r.x + 3.0, r.y + 3.0, 3.2, (r.h - 6.0).max(4.0)), 1.6, col);
-            if sel {
-                ui.p.stroke(r, 8.0, 1.3, col);
-            }
             ui.spot(r, &e.title, 8.0, Act::EventSelect(Some((e.start, e.title.clone()))));
             let mut tx = rect(r.x + 10.0, r.y + 2.0, (r.w - 14.0).max(10.0), (r.h - 4.0).max(16.0));
             // Separate time column from title so RTL Persian titles and LTR times never scramble.
@@ -1056,7 +1055,6 @@ fn draw_event_detail(ui: &mut Ui, r: Rect, item: &AgendaItem) {
     let ev_col = item.color.unwrap_or(c.accent);
     let ongoing = !item.all_day && item.start <= st.now && item.end.max(item.start + 60) > st.now;
     ui.p.fill_gradient(r, 15.0, &[(0.0, ev_col.alpha(0.18)), (1.0, c.card)], false);
-    ui.p.stroke(r, 15.0, 1.0, ev_col.alpha(0.45));
 
     let mut a = r.inset(14.0, 12.0);
     // Header: colored accent bar + full wrapped title + circular close button.

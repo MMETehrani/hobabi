@@ -298,7 +298,6 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("App Library tab"), tr("Show the categorized App Library alongside Pinned (switch with Tab)"), cfg.search.library_tab, |c| c.search.library_tab ^= true);
             l.toggle(tr("Show most used apps"), tr("Highlights your most-used apps below Pinned"), cfg.search.most_used, |c| c.search.most_used ^= true);
-            l.toggle(tr("Show quick actions"), tr("Shortcuts below the search bar for tools and folders"), cfg.search.quick_actions, |c| c.search.quick_actions ^= true);
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.button(tr("Import layout"), tr("JSON file with folders and pinned apps"), tr("Choose file…"), Act::ChooseStartLayout);

@@ -191,7 +191,6 @@ pub enum Act {
     Unpin(String),
     StartPin(String, bool),
     StartTabSelect(StartTab),
-    StartFolderAddStart,
     StartFolderRenameStart(usize),
     StartFolderMove(usize, i32),
     StartFolderDelete(usize),

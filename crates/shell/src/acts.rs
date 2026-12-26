@@ -37,13 +37,11 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p) != Some(i))) {
                     self.close(false);
                 }
-                if let Menu::FolderPop(idx) = &m {
-                    self.st.popup_folder = Some(*idx);
-                } else if !matches!(m, Menu::StartApp(_) | Menu::StartAppCategories(_)) {
-                    self.st.popup_folder = None;
+                if matches!(m, Menu::FolderPop(_) | Menu::CategoryPop(_)) {
+                    self.open_folder(What::Menu(m), at.monitor, at.from);
+                } else {
+                    self.open_menu_from(What::Menu(m), at.monitor, rect(at.x, at.y, 0.0, 0.0));
                 }
-                let from = if matches!(m, Menu::FolderPop(_) | Menu::CategoryPop(_)) { at.from } else { rect(at.x, at.y, 0.0, 0.0) };
-                self.open_menu_from(What::Menu(m), at.monitor, from)
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -91,12 +89,6 @@ impl App {
                 self.st.start_folder_adding = false;
                 self.dirty |= topic::VIEW;
             }
-            Act::StartFolderAddStart => {
-                self.st.start_folder_adding = true;
-                self.st.drafts.insert(Field::StartFolder, TextBox::default());
-                self.set_field(Some(Field::StartFolder));
-                self.dirty |= topic::VIEW | topic::EDIT;
-            }
             Act::StartFolderRenameStart(idx) => {
                 let Some(name) = self.st.cfg.bar.start_folders.get(idx).map(|f| f.name.clone()) else { return };
                 self.st.start_folder_renaming = Some(idx);
@@ -104,9 +96,8 @@ impl App {
                 tb.insert(&name);
                 tb.select_all();
                 self.st.drafts.insert(Field::StartFolderRename, tb);
-                self.st.popup_folder = Some(idx);
-                if !matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::FolderPop(i))) if *i == idx) {
-                    self.open_menu_from(What::Menu(Menu::FolderPop(idx)), at.monitor, at.from);
+                if !matches!(self.shown.folder.as_ref().map(|p| &p.what), Some(What::Menu(Menu::FolderPop(i))) if *i == idx) {
+                    self.open_folder(What::Menu(Menu::FolderPop(idx)), at.monitor, at.from);
                 }
                 self.set_field(Some(Field::StartFolderRename));
                 self.dirty |= topic::VIEW | topic::EDIT;
@@ -118,6 +109,9 @@ impl App {
                     if target != idx {
                         if self.st.popup_folder == Some(idx) {
                             self.st.popup_folder = Some(target);
+                            if let Some(p) = &mut self.shown.folder {
+                                p.what = What::Menu(Menu::FolderPop(target));
+                            }
                         }
                         self.set(move |c| {
                             smooth_core::start_layout::move_folder(&mut c.bar.start_folders, idx, target);
@@ -130,9 +124,12 @@ impl App {
                     self.st.start_folder_renaming = None;
                 }
                 if self.st.popup_folder == Some(idx) {
-                    self.st.popup_folder = None;
+                    self.close_folder();
                 } else if let Some(cur) = self.st.popup_folder.filter(|c| *c > idx) {
                     self.st.popup_folder = Some(cur - 1);
+                    if let Some(p) = &mut self.shown.folder {
+                        p.what = What::Menu(Menu::FolderPop(cur - 1));
+                    }
                 }
                 self.set(|c| {
                     smooth_core::start_layout::remove_folder(&mut c.bar.start_folders, idx);
@@ -149,8 +146,7 @@ impl App {
                     pruned = smooth_core::start_layout::remove_app_and_prune(&mut c.bar.start_folders, idx, &id);
                 });
                 if pruned {
-                    self.st.popup_folder = None;
-                    self.close_menu();
+                    self.close_folder();
                 }
             }
             Act::StartAppCategory(id, cat) => {
@@ -879,6 +875,16 @@ impl App {
             Field::ClipNote => self.save_selected_clip_note(),
             Field::ClipCategory => {
                 self.st.clip_cat_adding = false;
+            }
+            Field::StartFolderRename => {
+                if let Some(idx) = self.st.start_folder_renaming.take() {
+                    if !t.is_empty() {
+                        let name = t.clone();
+                        self.set(move |c| {
+                            smooth_core::start_layout::rename_folder(&mut c.bar.start_folders, idx, &name);
+                        });
+                    }
+                }
             }
             _ => {}
         }

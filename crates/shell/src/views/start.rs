@@ -12,8 +12,7 @@ use std::collections::HashMap;
 const PAD: f32 = 20.0;
 const SEARCH_H: f32 = 42.0;
 const NAV_H: f32 = 34.0;
-const HEADER_H: f32 = SEARCH_H + 10.0 + NAV_H;
-const FOOTER_H: f32 = 42.0;
+const FOOTER_H: f32 = 40.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -89,16 +88,12 @@ pub fn tabs(st: &State) -> Vec<(String, char, StartTab)> {
     out
 }
 
-fn quick_actions(st: &State) -> Vec<(char, &'static str, Act)> {
-    let mut v = vec![(g::CAMERA, tr("Screenshot"), Act::Url("ms-screenclip:".into())), (g::STASH, tr("Clipboard"), Act::Open(What::Clips)), (g::PICKER, tr("Color"), Act::ColorPicker)];
-    if let Some(dl) = &st.downloads_dir {
-        v.push((g::DOWNLOAD, tr("Downloads"), Act::Url(dl.clone())));
+fn header_h(st: &State) -> f32 {
+    if st.cfg.search.library_tab {
+        SEARCH_H + 10.0 + NAV_H
+    } else {
+        SEARCH_H
     }
-    if let Some(term) = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App") || a.name.eq_ignore_ascii_case("Terminal")) {
-        v.push((g::CODE, tr("Terminal"), Act::Launch(term.id.clone())));
-    }
-    v.push((g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Search))));
-    v
 }
 
 /// What is pinned in Start (excluding apps already placed inside folders): the user's choice, or else the taskbar's pins.
@@ -149,7 +144,9 @@ fn body_total(st: &State, body_w: f32) -> f32 {
         _ => {
             let pin_n = st.cfg.bar.start_folders.len() + pinned(st).len();
             let mu = most_used(st).len();
-            34.0 + pin_n.div_ceil(col_n).max(1) as f32 * m.tile_h
+            let pin_head = if st.cfg.search.library_tab && !st.start_folder_adding { 4.0 } else { 32.0 };
+            pin_head
+                + pin_n.div_ceil(col_n).max(1) as f32 * m.tile_h
                 + if mu > 0 { 12.0 + 30.0 + m.tile_h + 14.0 } else { 0.0 }
                 + if recent(st) > 0 { 36.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
                 + if listed(st).is_empty() { 0.0 } else { 36.0 + listed(st).len().div_ceil(col_n) as f32 * m.tile_h }
@@ -168,11 +165,11 @@ pub fn size(st: &State, _sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let inner_w = w - PAD * 2.0;
     let desired = body_total(st, inner_w).clamp(400.0, 580.0);
     let max_h = (ctx.h - 36.0).min(760.0);
-    (w, (PAD + HEADER_H + 12.0 + desired + 10.0 + FOOTER_H + PAD).min(max_h))
+    (w, (PAD + header_h(st) + 12.0 + desired + 8.0 + FOOTER_H + PAD).min(max_h))
 }
 
 pub fn draw(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     if searching(st) {
         let mut a = ui.p.area().inset(PAD, PAD);
         let top = a.cut_top(48.0);
@@ -182,61 +179,26 @@ pub fn draw(ui: &mut Ui) {
     }
 
     let mut a = ui.p.area().inset(PAD, 18.0);
-    draw_header(ui, a.cut_top(HEADER_H));
+    draw_header(ui, a.cut_top(header_h(st)));
     a.cut_top(12.0);
     let foot = a.cut_bottom(FOOTER_H);
     a.cut_bottom(8.0);
-    ui.p.fill(rect(a.x, a.bottom() + 2.0, a.w, 1.0), 0.0, c.line);
     ui.out.body = Some((a, body_total(st, a.w)));
     draw_footer(ui, foot);
 }
 
-/// Clean two-tier modern header:
-/// Row 1: Full-width pill search bar.
-/// Row 2: `Pinned | Library` pill switcher on the left, Quick Actions capsule on the right.
+/// Minimal borderless header matching Smooth's native soft-pill aesthetic:
+/// pure filled search bar + native `ui.segments` `Pinned | Library` switcher (zero strokes).
 fn draw_header(ui: &mut Ui, mut r: Rect) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let search_r = r.cut_top(SEARCH_H);
     ui.field(search_r, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 14.5);
-    ui.p.stroke(search_r, (search_r.h / 2.0).min(14.0), 1.0, c.line);
-    r.cut_top(10.0);
-    let mut nav = r.cut_top(NAV_H);
-
     if st.cfg.search.library_tab {
-        let sw_w = 196.0;
-        let sw = nav.cut_left(sw_w);
+        r.cut_top(10.0);
+        let nav = r.cut_top(NAV_H);
         let on_lib = st.start_tab == StartTab::Library;
-        ui.p.fill(sw, 13.0, c.well);
-        ui.p.stroke(sw, 13.0, 1.0, c.line);
-        let cells = sw.inset(3.0, 3.0).columns(2, 3.0);
-        let segs = [(g::PIN, tr("Pinned"), !on_lib, Act::StartTabSelect(StartTab::Pinned)), (g::APPS, tr("Library"), on_lib, Act::StartTabSelect(StartTab::Library))];
-        for ((gl, lbl, on, act), cell) in segs.into_iter().zip(cells) {
-            if on {
-                ui.p.fill(cell, 10.0, c.raised);
-            }
-            let tw = ui.p.measure(lbl, 12.5, if on { 600 } else { 400 }) + 20.0;
-            let mut inner = cell.center(tw.min(cell.w - 8.0), cell.h);
-            ui.p.icon(gl, inner.cut_left(15.0), 12.5, if on { c.accent } else { c.dim });
-            inner.cut_left(5.0);
-            ui.text(lbl, inner, 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-            ui.spot(cell, lbl, 10.0, act).role = Role::Radio(on);
-        }
-    }
-
-    if st.cfg.search.quick_actions {
-        let acts = quick_actions(st);
-        let btn_sz = 32.0;
-        let bar_w = acts.len() as f32 * btn_sz + 8.0;
-        if nav.w >= bar_w {
-            let capsule = nav.cut_right(bar_w);
-            ui.p.fill(capsule, 13.0, c.card);
-            ui.p.stroke(capsule, 13.0, 1.0, c.line);
-            let mut inner = capsule.inset(4.0, 2.0);
-            for (gl, lbl, act) in acts {
-                let b = inner.cut_left(btn_sz);
-                ui.icon_button(b.center(28.0, 28.0), gl, lbl, act).tip = Some(lbl.into());
-            }
-        }
+        let items = [(tr("Pinned").to_string(), !on_lib, Act::StartTabSelect(StartTab::Pinned)), (tr("Library").to_string(), on_lib, Act::StartTabSelect(StartTab::Library))];
+        ui.segments(nav.center(188.0, NAV_H), &items);
     }
 }
 
@@ -251,27 +213,7 @@ fn draw_footer(ui: &mut Ui, mut foot: Rect) {
     ui.text(name, rect(pic.right() + 9.0, me.y, (me.w - 40.0).max(20.0), me.h), 12.5, 600, c.text);
     ui.spot(me, tr("Account settings"), 11.0, Act::Url("ms-settings:yourinfo".into()));
 
-    if st.cfg.search.library_tab {
-        let kw = ui.p.measure("Tab", 10.5, 600) + 12.0;
-        let k = foot.cut_left(kw).center(kw, 20.0);
-        ui.p.fill(k, 6.0, c.track);
-        ui.center("Tab", k, 10.5, 600, c.dim);
-        foot.cut_left(6.0);
-        let lbl = tr("Library");
-        let ww = ui.p.measure(lbl, 11.0, 400) + 10.0;
-        ui.text(lbl, foot.cut_left(ww), 11.0, 400, c.faint);
-    }
-
-    let mut foot_btns: Vec<(char, &'static str, Act)> = vec![
-        (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
-        (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
-        (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-        (g::FOLDER, tr("File Explorer"), Act::Launch(smooth_core::tasks::EXPLORER.into())),
-    ];
-    if let Some(dl) = &st.downloads_dir {
-        foot_btns.push((g::DOWNLOAD, tr("Downloads"), Act::Url(dl.clone())));
-    }
-    for (gl, l, act) in foot_btns {
+    for (gl, l, act) in [(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))), (g::LOCK, tr("Lock"), Act::Session(Session::Lock))] {
         let b = foot.cut_right(38.0);
         ui.icon_button(b.center(34.0, 34.0), gl, l, act).tip = Some(l.into());
     }
@@ -305,16 +247,18 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
     if lifted {
         // Empty recessed ghost slot while the physical icon floats under the cursor.
         ui.p.fill(icon_r, rad, ui.c.well);
-        ui.p.stroke(icon_r, rad, 1.0, ui.c.line);
     } else if merging {
-        // Windows 11 hover-to-create-folder preview: glowing frosted folder box with this app tucked into slot 1!
-        let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box).inset(-3.0, -3.0);
-        ui.p.fill(box_r, 18.0, ui.c.accent.alpha(0.22));
-        ui.p.stroke(box_r, 18.0, 2.0, ui.c.accent);
+        // Unmistakable Windows 11 hover-to-create-folder preview: glowing frosted folder box
+        // with this app tucked into quadrant 1 and a soft glowing drop slot in quadrant 2.
+        let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box).inset(-4.0, -4.0);
+        ui.p.fill(box_r, 18.0, ui.c.accent.alpha(0.28));
         let gap = (m.folder_box - 2.0 * m.mini) / 3.0;
+        let mini_rad = (m.mini * 0.24).round();
         let ir = rect(q.cx() - m.folder_box / 2.0 + gap, q.y + 5.0 + gap, m.mini, m.mini);
         let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-        ui.picture_rounded(&IconRef::App(key.into()), ir, (m.mini * 0.24).round());
+        ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
+        let slot2 = rect(ir.right() + gap, ir.y, m.mini, m.mini);
+        ui.p.fill(slot2, mini_rad, ui.c.accent.alpha(0.42));
     } else {
         let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
         ui.picture_rounded(&IconRef::App(key.into()), icon_r, rad);
@@ -327,10 +271,18 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
     }
     let label_y = icon_r.bottom() + 10.0;
     let label_h = (q.bottom() - label_y - 2.0).max(32.0);
+    let label_txt = if merging { format!("+ {}", tr("Folder")) } else { name };
+    let label_col = if merging {
+        ui.c.accent
+    } else if lifted {
+        ui.c.faint
+    } else {
+        ui.c.text
+    };
     ui.p.text(
-        &name,
+        &label_txt,
         rect(q.x + 2.0, label_y, q.w - 4.0, label_h),
-        smooth_compose::TextStyle { size: m.font, weight: 400, align: Align::Center, color: if lifted { ui.c.faint } else { ui.c.text }, wrap: true },
+        smooth_compose::TextStyle { size: m.font, weight: if merging { 600 } else { 400 }, align: Align::Center, color: label_col, wrap: true },
     );
 }
 
@@ -347,15 +299,12 @@ fn folder_tile(ui: &mut Ui, r: Rect, idx: usize, name: &str, apps: &[String], m:
     let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box);
     if lifted {
         ui.p.fill(box_r, 16.0, c.well);
-        ui.p.stroke(box_r, 16.0, 1.0, c.line);
     } else {
         let visual_r = if targeted { box_r.inset(-3.0, -3.0) } else { box_r };
         if targeted {
-            ui.p.fill(visual_r, 18.0, c.accent.alpha(0.24));
-            ui.p.stroke(visual_r, 18.0, 2.0, c.accent);
+            ui.p.fill(visual_r, 18.0, c.accent.alpha(0.30));
         } else {
-            ui.p.fill_gradient(visual_r, 16.0, &[(0.0, c.accent.alpha(0.10)), (1.0, c.card)], false);
-            ui.p.stroke(visual_r, 16.0, 1.0, c.line);
+            ui.p.fill_gradient(visual_r, 16.0, &[(0.0, c.raised), (1.0, c.card)], false);
         }
         if apps.is_empty() {
             ui.p.icon(g::FOLDER, box_r, m.icon * 0.5, c.dim);
@@ -387,9 +336,8 @@ fn library_card(ui: &mut Ui, r: Rect, cat: &str, apps: &[String]) {
     let pod_sz = r.w.min(LIB_POD_SZ);
     let pod = rect(r.cx() - pod_sz / 2.0, r.y, pod_sz, pod_sz);
 
-    // Subtle smoked frosted glass squircle surface.
+    // Pure borderless frosted glass squircle surface (matching Smooth's soft-fill design).
     ui.p.fill_gradient(pod, 26.0, &[(0.0, c.raised), (1.0, c.card)], false);
-    ui.p.stroke(pod, 26.0, 1.0, c.line);
 
     // Clicking the pod background or label below morphs the pod smoothly into the centered CategoryPop!
     let bg_spot = ui.spot(pod, &label, 26.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
@@ -425,7 +373,6 @@ fn library_card(ui: &mut Ui, r: Rect, cat: &str, apps: &[String]) {
         let cell = slots[3];
         let mini_pod = cell.center(cell_sz - 2.0, cell_sz - 2.0);
         ui.p.fill(mini_pod, 14.0, c.well);
-        ui.p.stroke(mini_pod, 14.0, 1.0, c.line);
         let sp = ui.spot(mini_pod, &label, 14.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
         sp.alt = Act::Open(What::Menu(Menu::StartCategory(cat.to_string())));
         sp.tip = Some(format!("{label} ({})", apps.len()));
@@ -473,11 +420,16 @@ pub fn body(ui: &mut Ui) {
 
     // Tab 1: Pinned (folders + pinned apps) → Most used shelf → Recent → All apps.
     // Clean Windows 11 rhythm: drag an app onto another app to create a folder, drag last app out to dissolve.
-    let mut head = a.cut_top(34.0).inset(4.0, 0.0);
     if st.start_folder_adding {
+        let mut head = a.cut_top(32.0).inset(4.0, 0.0);
         ui.field(head.cut_right(190.0).inset(0.0, 2.0), Field::StartFolder, tr("New folder…"), Some(g::ADD), 12.0);
+        ui.text(tr("Pinned"), head, 13.0, 600, c.dim);
+    } else if !st.cfg.search.library_tab {
+        let head = a.cut_top(32.0).inset(4.0, 0.0);
+        ui.text(tr("Pinned"), head, 13.0, 600, c.dim);
+    } else {
+        a.cut_top(4.0);
     }
-    ui.text(tr("Pinned"), head, 13.0, 600, c.dim);
     let pins = pinned(st);
     let total = st.cfg.bar.start_folders.len() + pins.len();
     if total == 0 {
@@ -498,13 +450,12 @@ pub fn body(ui: &mut Ui) {
         }
     }
 
-    // Dedicated elevated Most Used shelf card with subtle glass gradient.
+    // Dedicated elevated Most Used shelf card (borderless soft fill).
     let mu = most_used(st);
     if !mu.is_empty() {
         a.cut_top(12.0);
         let shelf = a.cut_top(30.0 + m.tile_h + 10.0);
-        ui.p.fill_gradient(shelf, 18.0, &[(0.0, c.accent.alpha(0.06)), (1.0, c.card)], false);
-        ui.p.stroke(shelf, 18.0, 1.0, c.line);
+        ui.p.fill(shelf, 18.0, c.card);
         let mut inner = shelf.inset(8.0, 6.0);
         let mut sh = inner.cut_top(26.0);
         ui.p.icon(g::BOLT, sh.cut_left(16.0), 12.5, c.accent);

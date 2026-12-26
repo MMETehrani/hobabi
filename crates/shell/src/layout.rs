@@ -55,7 +55,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
-            _ if matches!(p.kind, Island::Pill | Island::Apps) => bar::size(st, sh, *ctx, p.kind).1,
+            _ if matches!(p.kind, Island::Pill | Island::Apps | Island::Notifications) => bar::size(st, sh, *ctx, p.kind).1,
             _ => bar::H,
         };
         // Panels grow away from the edge.

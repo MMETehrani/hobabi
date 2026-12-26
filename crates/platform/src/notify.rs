@@ -113,7 +113,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         loop {
             // The change event only works for packaged apps, so look every now and then.
             // One look costs well under a millisecond when nothing changed.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(Duration::from_millis(300)) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                 }
@@ -133,14 +133,14 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
-                None if late < 5 => {
+                None if late < 2 => {
                     late += 1;
                     continue;
                 }
                 None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
+            late = if now.len() < ids.len() && late < 2 { late + 1 } else { 0 };
             looked = if late == 0 { ids } else { vec![] };
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));

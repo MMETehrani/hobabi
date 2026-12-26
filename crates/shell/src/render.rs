@@ -653,10 +653,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints and review the latest slides together.", 240),
-        note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),
+        note(2, "Snipping Tool", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Screenshot copied to clipboard", "Automatically saved to screenshots folder.", 3000),
     ];
     st.notes[0].actions =
         vec![smooth_core::toast::NoteAction { label: "Reply".into(), link: None, dismiss: false }, smooth_core::toast::NoteAction { label: "Dismiss".into(), link: None, dismiss: true }];
+    if std::path::Path::new(r"C:\Windows\Web\Screen\img105.jpg").exists() {
+        st.notes[1].picture = Some(r"C:\Windows\Web\Screen\img105.jpg".into());
+    }
     st.code = Some(Code { digits: "482913".into(), from: "Messages".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
     for (t, k) in [
         (500, StashKind::Text("https://www.rust-lang.org/learn".into())),

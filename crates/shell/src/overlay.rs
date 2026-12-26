@@ -49,6 +49,7 @@ pub fn grows_from(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
+        What::Widget(Island::Notifications) => Some(Island::Notifications),
         _ => None,
     }
 }
@@ -101,6 +102,8 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    /// Centered Start folder / Library category popup; sits in `Slot::Pop` above Start and below context menus (`Slot::Menu`).
+    pub folder: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -292,7 +295,7 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (panel, folder, menu, tip) = (mine(&shown.panel), mine(&shown.folder), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         if self.alone {
@@ -407,7 +410,7 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grows_from(&p.what).is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
-        let start_rect = self.bar.iter().find(|(_, s)| s.what == What::Start).map(|(_, s)| s.rect).or_else(|| self.pop.as_ref().map(|s| s.rect));
+        let start_rect = self.bar.iter().find(|(_, s)| s.what == What::Start).map(|(_, s)| s.rect);
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
@@ -424,8 +427,9 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let menu_anchor = if menu.as_ref().is_some_and(|p| matches!(p.what, What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)))) { (0.5, 0.5) } else { (0.0, 0.0) };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, menu_anchor), (&mut self.tip, tip, edge)];
+        let pop_want = folder.or_else(|| floating(&panel, false));
+        let pop_anchor = if pop_want.as_ref().is_some_and(|p| matches!(p.what, What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)))) { (0.5, 0.5) } else { edge };
+        let slots = [(&mut self.pop, pop_want, pop_anchor), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -866,7 +870,6 @@ impl Overlay {
                 Held::new_custom(&self.gfx, (w, h), (w / 2.0, h / 2.0), k, motion.follow(), move |p| {
                     let a = p.area();
                     p.fill_gradient(a, 16.0, &[(0.0, pal.accent.alpha(0.22)), (1.0, pal.solid.alpha(0.92))], false);
-                    p.stroke(a, 16.0, 1.2, pal.rim);
                     let mini = 20.0;
                     let gap = (sz - 2.0 * mini) / 3.0;
                     for (i, bmp) in apps.iter().take(4).enumerate() {
@@ -887,7 +890,6 @@ impl Overlay {
                     let a = p.area();
                     if let Some(b) = &bmp {
                         p.image(b, a, 12.0, 1.0);
-                        p.stroke(a, 12.0, 1.0, smooth_core::color::Color::WHITE.alpha(0.22));
                     } else {
                         crate::ui::letter(p, &pal, &name, a);
                     }

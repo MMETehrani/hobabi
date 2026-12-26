@@ -603,4 +603,5 @@ Mark done = Oznacz jako ukończone
 Restore = Przywróć
 Dual = Podwójny
 Folder = Folder
+Mark as read = Oznacz jako przeczytane
 Show the categorized App Library alongside Pinned (switch with Tab) = Pokazuje skategoryzowaną Bibliotekę aplikacji obok Przypiętych (przełączanie Tab)

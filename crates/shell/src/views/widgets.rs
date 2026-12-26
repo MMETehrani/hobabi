@@ -17,14 +17,16 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 fn note_card_height(sh: &Shared, n: &smooth_platform::notify::Note, expanded: bool, w: f32) -> f32 {
     if !expanded {
-        return 72.0;
+        // Show inline image preview right on the card immediately without forcing an extra click!
+        let pic_h = if n.picture.is_some() { 122.0 } else { 0.0 };
+        return 74.0 + pic_h;
     }
-    let body_w = (w - 68.0).max(140.0);
+    let body_w = (w - 48.0).max(140.0);
     let body = if n.body.is_empty() { n.app.as_str() } else { n.body.as_str() };
-    let bh = sh.measure(body, 12.5, 400, Some(body_w)).1.clamp(20.0, 140.0);
-    let pic_h = if n.picture.is_some() { 136.0 } else { 0.0 };
-    // Top pad (10) + title (22) + gap (4) + full body + optional pic + gap (10) + action buttons (30) + bottom pad (12).
-    (10.0 + 22.0 + 4.0 + bh + pic_h + 10.0 + 30.0 + 12.0).ceil() + 6.0
+    let bh = sh.measure(body, 12.5, 400, Some(body_w)).1.clamp(20.0, 160.0);
+    let pic_h = if n.picture.is_some() { 164.0 } else { 0.0 };
+    // Top pad (10) + header (26) + gap (6) + full body + optional large pic + gap (10) + action buttons (30) + bottom pad (12).
+    (10.0 + 26.0 + 6.0 + bh + pic_h + 10.0 + 30.0 + 12.0).ceil() + 6.0
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
@@ -573,45 +575,52 @@ pub fn body(ui: &mut Ui, w: &What) {
             let expanded = st.selected_note == Some(n.id);
             let h = note_card_height(sh, n, expanded, a.w);
             let card = a.cut_top(h).inset(0.0, 3.0);
-            ui.p.fill(card, 14.0, c.card);
-            ui.p.stroke(card, 14.0, if expanded { 1.2 } else { 1.0 }, if expanded { c.accent.alpha(0.75) } else { c.line });
+            ui.p.fill(card, 14.0, if expanded { c.raised } else { c.card });
 
             if !expanded {
-                let mut r = card;
-                ui.spot(r, &format!("{}: {}. {}", n.app, n.title, n.body), 14.0, Act::NoteSelect(Some(n.id)));
-                r.cut_left(10.0);
-                ui.sender(n, r.cut_left(36.0).center(34.0, 34.0));
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(32.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                let ago_w = 58.0;
-                ui.right(&super::home::ago(st, n.at), rect(r.right() - ago_w - 4.0, r.y + 8.0, ago_w, 16.0), 11.0, 400, c.faint);
-                if n.picture.is_some() {
-                    ui.p.icon(g::PICTURE, rect(r.right() - ago_w - 22.0, r.y + 8.0, 16.0, 16.0), 11.5, c.accent);
-                }
-                ui.text(&n.title, rect(r.x, r.y + 7.0, (r.w - ago_w - 26.0).max(40.0), 19.0), 13.0, 600, c.text);
+                let mut inner = card.inset(10.0, 8.0);
+                let mut top = inner.cut_top(52.0);
+                // Clicking the card expands it for full details & Open button; clicking the ✓ button marks read/dismisses immediately.
+                let mark_r = top.cut_right(30.0).center(28.0, 28.0);
+                ui.spot(card, &format!("{}: {}. {}", n.app, n.title, n.body), 14.0, Act::NoteSelect(Some(n.id)));
+                ui.icon_button(mark_r, g::CHECK, tr("Mark as read"), Act::NoteDismiss(n.id)).tip = Some(tr("Mark as read").into());
+                ui.sender(n, top.cut_left(34.0).center(32.0, 32.0));
+                top.cut_left(10.0);
+                let ago_w = 56.0;
+                ui.right(&super::home::ago(st, n.at), rect(top.right() - ago_w, top.y + 2.0, ago_w, 16.0), 11.0, 400, c.faint);
+                ui.text(&n.title, rect(top.x, top.y + 1.0, (top.w - ago_w - 4.0).max(40.0), 19.0), 13.0, 600, c.text);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 27.0, r.w - 4.0, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
+                ui.p.text(&body, rect(top.x, top.y + 21.0, top.w, 30.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
+                if let Some(pic) = &n.picture {
+                    inner.cut_top(8.0);
+                    let pr = inner.cut_top(112.0);
+                    let key = format!("{}{pic}", crate::icons::BIG);
+                    match st.icon(&key) {
+                        Some(b) => ui.p.image(&b, pr, 10.0, 1.0),
+                        None => ui.p.fill(pr, 10.0, c.track),
+                    }
+                }
                 continue;
             }
 
-            // Expanded notification card: full message, attached picture, XML action buttons + Open + Copy + Dismiss.
+            // Expanded notification card: full message, large attached picture, prominent Open button + XML action buttons + Copy + Mark as read.
             let mut inner = card.inset(12.0, 10.0);
             let mut top = inner.cut_top(26.0);
             ui.sender(n, top.cut_left(26.0).center(24.0, 24.0));
             top.cut_left(10.0);
-            ui.icon_button(top.cut_right(26.0).center(24.0, 24.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+            ui.icon_button(top.cut_right(26.0).center(24.0, 24.0), g::CHECK, tr("Mark as read"), Act::NoteDismiss(n.id)).tip = Some(tr("Mark as read").into());
             ui.right(&super::home::ago(st, n.at), top.cut_right(54.0), 11.0, 400, c.faint);
             ui.spot(top, &n.title, 8.0, Act::NoteSelect(None));
             ui.text(&n.title, top, 13.5, 600, c.text);
 
-            inner.cut_top(4.0);
+            inner.cut_top(6.0);
             let body = if n.body.is_empty() { n.app.as_str() } else { n.body.as_str() };
-            let bh = sh.measure(body, 12.5, 400, Some(inner.w)).1.clamp(20.0, 140.0);
+            let bh = sh.measure(body, 12.5, 400, Some(inner.w)).1.clamp(20.0, 160.0);
             ui.p.text(body, inner.cut_top(bh), smooth_compose::TextStyle { size: 12.5, weight: 400, align: smooth_compose::Align::Left, color: c.text, wrap: true });
 
             if let Some(pic) = &n.picture {
                 inner.cut_top(8.0);
-                let pr = inner.cut_top(128.0);
+                let pr = inner.cut_top(156.0);
                 let key = format!("{}{pic}", crate::icons::BIG);
                 match st.icon(&key) {
                     Some(b) => ui.p.image(&b, pr, 10.0, 1.0),
@@ -621,38 +630,26 @@ pub fn body(ui: &mut Ui, w: &What) {
 
             inner.cut_top(10.0);
             let mut acts = inner.cut_top(28.0);
-            let mut added_primary = false;
-            for a_btn in n.actions.iter().take(2) {
-                let bw = (ui.p.measure(&a_btn.label, 12.5, 600) + 24.0).clamp(64.0, 140.0).min(acts.w);
-                if bw < 48.0 {
-                    break;
-                }
-                let act = if a_btn.dismiss {
-                    Act::NoteDismiss(n.id)
-                } else if let Some(l) = &a_btn.link {
-                    Act::Url(l.clone())
-                } else {
-                    Act::NoteOpen(n.id)
-                };
-                let kind = if !added_primary && !a_btn.dismiss {
-                    added_primary = true;
-                    Kind::Primary
-                } else {
-                    Kind::Normal
-                };
-                ui.button(acts.cut_left(bw), None, &a_btn.label, kind, act);
-                acts.cut_left(6.0);
-            }
-            if !added_primary && (n.link.is_some() || !n.aumid.is_empty()) {
+            // Always provide a clear Open button whenever the notification can launch a link or its sender app.
+            if n.link.is_some() || !n.aumid.is_empty() {
                 let lbl = tr("Open");
-                let bw = (ui.p.measure(lbl, 13.0, 600) + 38.0).clamp(76.0, 120.0).min(acts.w);
+                let bw = (ui.p.measure(lbl, 13.0, 600) + 40.0).clamp(78.0, 120.0).min(acts.w);
                 if bw >= 56.0 {
                     ui.button(acts.cut_left(bw), Some(g::WINDOW), lbl, Kind::Primary, Act::NoteOpen(n.id));
                     acts.cut_left(6.0);
                 }
             }
+            for a_btn in n.actions.iter().filter(|b| !b.dismiss).take(2) {
+                let bw = (ui.p.measure(&a_btn.label, 12.5, 600) + 24.0).clamp(64.0, 140.0).min(acts.w);
+                if bw < 48.0 {
+                    break;
+                }
+                let act = if let Some(l) = &a_btn.link { Act::Url(l.clone()) } else { Act::NoteOpen(n.id) };
+                ui.button(acts.cut_left(bw), None, &a_btn.label, Kind::Normal, act);
+                acts.cut_left(6.0);
+            }
             let copy_lbl = tr("Copy");
-            let cw = (ui.p.measure(copy_lbl, 13.0, 600) + 36.0).clamp(72.0, 110.0).min(acts.w);
+            let cw = (ui.p.measure(copy_lbl, 13.0, 600) + 38.0).clamp(74.0, 112.0).min(acts.w);
             if cw >= 54.0 {
                 let full_text = if n.body.is_empty() { n.title.clone() } else { format!("{}\n{}", n.title, n.body) };
                 ui.button(acts.cut_left(cw), Some(g::COPY), copy_lbl, Kind::Normal, Act::Copy(full_text));

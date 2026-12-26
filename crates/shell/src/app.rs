@@ -229,6 +229,8 @@ pub struct App {
     pub recycle_count: i64,
     pub recycle_gulped_at: Option<Instant>,
     pub recycle_hovered: bool,
+    /// Snapshot of Start folders & pins before a live drag begins, restored if the user cancels (drops outside Start or hits Esc).
+    pub drag_backup: Option<(Vec<smooth_core::config::StartFolder>, Option<Vec<String>>)>,
     quit: bool,
 }
 
@@ -331,6 +333,7 @@ impl App {
             recycle_count,
             recycle_gulped_at: None,
             recycle_hovered: false,
+            drag_backup: None,
             quit: false,
         };
         a.tidy();
@@ -1425,7 +1428,7 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            let busy = self.shown.panel.is_some() || self.shown.folder.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
             } else {
@@ -1451,7 +1454,7 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id) || self.shown.folder.as_ref().is_some_and(|p| p.monitor == id);
             // The card of a screenshot is the pill still, and the rest of the bar stays away.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -1551,6 +1554,7 @@ impl App {
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         self.clear_tray_menu();
         self.close_menu();
+        self.close_folder();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
@@ -1672,6 +1676,7 @@ impl App {
     pub fn close(&mut self, back: bool) {
         self.clear_tray_menu();
         self.close_menu();
+        self.close_folder();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();
@@ -1696,11 +1701,38 @@ impl App {
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
     }
+    pub fn close_folder(&mut self) {
+        if self.shown.folder.take().is_some() {
+            self.st.popup_folder = None;
+            if self.st.start_folder_renaming.take().is_some() && self.st.field == Some(Field::StartFolderRename) {
+                self.set_field(self.panel().filter(|w| **w == What::Start).map(|_| Field::Search));
+            }
+            self.focus = None;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn open_folder(&mut self, what: What, monitor: isize, from: Rect) {
+        self.close_menu();
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.focus = None;
+        self.st.popup_folder = match &what {
+            What::Menu(Menu::FolderPop(idx)) => Some(*idx),
+            _ => None,
+        };
+        self.shown.folder = Some(Panel { what, monitor, from });
+        self.dirty |= topic::VIEW;
+        if !self.run.hands_off {
+            if let Some(h) = self.screen(monitor).map(|s| s.input) {
+                if wins::foreground() != h {
+                    self.before = wins::foreground();
+                    win::focus(h);
+                }
+            }
+        }
+    }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
-            if self.st.start_folder_renaming.take().is_some() && self.st.field == Some(Field::StartFolderRename) {
-                self.set_field(None);
-            }
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
