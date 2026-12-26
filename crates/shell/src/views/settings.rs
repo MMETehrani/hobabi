@@ -322,6 +322,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show most used apps"), tr("Highlights your most-used apps below Pinned"), cfg.search.most_used, |c| c.search.most_used ^= true);
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.toggle(tr("Phone Link"), tr("Show phone companion beside Start"), cfg.search.phone_link, |c| c.search.phone_link ^= true);
             l.button(tr("Import layout"), tr("JSON file with folders and pinned apps"), tr("Choose file…"), Act::ChooseStartLayout);
             if cfg.search.library_tab {
                 l.section(tr("Categories"));

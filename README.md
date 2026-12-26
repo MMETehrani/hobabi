@@ -15,12 +15,13 @@ Smooth Pro builds directly on top of [fursonek/smooth](https://github.com/furson
 - **Buttonless Windows 11 folder gestures:** drag an app onto the **center** of another app to create a folder with live preview, drag to the **side edges** to reorder, click a folder's title to **rename inline**, and drag the last app out to auto-dissolve the folder.
 - **Shared-element morphing popups:** folders and App Library pods morph smoothly into centered frosted glass popups, with layered right-click menus (`Pin/Unpin`, `Category`, `Remove from folder`) that stay open on top without dismissing the popup.
 - **Auto-categorized App Library (`Tab`):** iOS/VisionOS-style borderless glass pods with automatic app classification, per-app category overrides, hidden-category toggles, and configurable grid columns (`6–10`), popup columns (`3–6`), icon sizes, Most Used shelf, and JSON layout import.
+- **Phone Link companion beside Start** *(integrated from [fursonek/smooth#538](https://github.com/fursonek/smooth/pull/538))*: shows your connected phone's name, battery, Bluetooth status, quick actions (Calls, Messages, Photos, Send files, Phone screen), and recent phone activity — read strictly on Start open with zero background polling.
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/pro/start.png" alt="Minimal borderless Start menu with GPU spring tiles and Most Used shelf" width="100%">
-      <br><sub><b>Minimal Start Menu</b> — borderless pills, folders &amp; Most Used</sub>
+      <img src="docs/images/pro/start-phone.png" alt="Minimal borderless Start menu with Phone Link companion panel" width="100%">
+      <br><sub><b>Start Menu + Phone Link Companion</b> — borderless pills, folders &amp; live phone card</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/pro/start-library.png" alt="Auto-categorized App Library glass pods" width="100%">

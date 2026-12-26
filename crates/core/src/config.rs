@@ -316,6 +316,8 @@ pub struct SearchCfg {
     /// User overrides mapping `app_id -> category_name`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub app_categories: BTreeMap<String, String>,
+    /// The Phone Link companion beside Start, while a phone is connected.
+    pub phone_link: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -470,6 +472,7 @@ impl Default for SearchCfg {
             quick_actions: true,
             hidden_categories: vec![],
             app_categories: BTreeMap::new(),
+            phone_link: true,
         }
     }
 }
