@@ -204,7 +204,13 @@ pub fn draw_phone(ui: &mut Ui) {
     if let (Some(pct), Some(s)) = (p.battery, pct_s) {
         strip.cut_left(6.0);
         let idx = ((pct as usize + 5) / 10).min(10);
-        let bcol = if pct <= 15 { c.bad } else if pct >= 80 { c.good } else { c.dim };
+        let bcol = if pct <= 15 {
+            c.bad
+        } else if pct >= 80 {
+            c.good
+        } else {
+            c.dim
+        };
         ui.p.icon(g::BATTERY[idx], strip.cut_left(16.0), 13.0, bcol);
         strip.cut_left(4.0);
         ui.text(&s, strip, 11.5, 600, c.dim);

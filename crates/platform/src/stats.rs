@@ -164,18 +164,7 @@ impl Sampler {
         self.net = Some((rx, tx, now));
         let mut disks = disks();
         self.activity(&mut disks);
-        Stats {
-            cpu,
-            mem_used: m.ullTotalPhys - m.ullAvailPhys,
-            mem_total: m.ullTotalPhys,
-            disks,
-            down,
-            up,
-            rx_delta,
-            tx_delta,
-            link_mbps,
-            iface,
-        }
+        Stats { cpu, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up, rx_delta, tx_delta, link_mbps, iface }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.

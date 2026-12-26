@@ -243,7 +243,7 @@ impl Machine {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
-                return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Sound) };
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
             }
             if !self.alt && !ctrl {
                 let k = match vk {
