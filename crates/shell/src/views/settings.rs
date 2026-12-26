@@ -248,15 +248,15 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             if cfg.bar.magnify {
-                l.pick(
-                    tr("Magnification"),
-                    "",
-                    picks!(cfg.bar.magnify_level, bar.magnify_level; tr("Subtle") => MagnifyLevel::Subtle, tr("Normal") => MagnifyLevel::Normal, tr("Strong") => MagnifyLevel::Strong),
-                );
+                if let Some(q) = l.row(tr("Magnification"), tr("How strongly and widely icons grow under the pointer"), 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                    l.ui.slider(r, cfg.bar.magnify_strength, None, tr("Magnification"), Slide::Magnify);
+                }
             }
-            l.toggle(tr("Expand on desktop"), tr("Makes the dock and pill larger when all windows are minimized"), cfg.bar.desktop_expand, |c| c.bar.desktop_expand ^= true);
+            l.toggle(tr("Expand on desktop"), tr("Makes the apps dock larger when all windows are minimized"), cfg.bar.desktop_expand, |c| c.bar.desktop_expand ^= true);
             l.toggle(tr("Show recent apps"), tr("Suggests up to 3 recently used unpinned apps on the bar"), cfg.bar.recent_apps, |c| c.bar.recent_apps ^= true);
             l.toggle(tr("Show Recycle Bin"), tr("Adds a Recycle Bin button at the end of the apps island"), cfg.bar.recycle_bin, |c| c.bar.recycle_bin ^= true);
+            l.toggle(tr("Show Downloads folder"), tr("Adds a Downloads folder button next to the Recycle Bin"), cfg.bar.downloads_folder, |c| c.bar.downloads_folder ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();

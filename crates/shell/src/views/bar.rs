@@ -59,7 +59,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill {
         pill_height(st)
     } else if i == Island::Apps && st.on_desktop() {
-        48.0
+        50.0
     } else {
         H
     };
@@ -70,7 +70,6 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 fn pill_height(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
-        _ if st.on_desktop() => 56.0,
         _ => PILL_H,
     }
 }
@@ -467,11 +466,13 @@ fn divider(f: &mut Flow) {
     });
 }
 
+const RECYCLE_BIN_ID: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, fh) = (f.c, f.h);
     let expanded = st.on_desktop();
-    let slot = if expanded { 48.0 } else { SLOT };
-    let icon_sz = if expanded { 31.0 } else { ICON };
+    let slot = if expanded { 50.0 } else { SLOT };
+    let icon_sz = if expanded { 33.0 } else { ICON };
     f.gap(5.0);
     f.add(slot, |ui, r| {
         let a = r.center(slot - 6.0, fh - 8.0);
@@ -543,14 +544,38 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             });
         }
     }
-    if st.cfg.bar.recycle_bin {
+    let show_dl = st.cfg.bar.downloads_folder && st.downloads_dir.is_some();
+    if st.cfg.bar.recycle_bin || show_dl {
         divider(f);
+    }
+    if st.cfg.bar.recycle_bin {
         f.add(slot, |ui, r| {
-            let a = r.center(slot - 6.0, fh - 8.0);
-            ui.p.icon(g::DELETE, a, if expanded { 19.0 } else { 17.0 }, c.dim);
+            let a = r.center(slot - 4.0, fh - 6.0);
+            let icon = rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0, icon_sz, icon_sz);
+            if let Some(b) = ui.st.icon(RECYCLE_BIN_ID) {
+                ui.out.sprites.push(Sprite { key: "sys:recycle".into(), r: icon, draw: Drawn::Icon(b, 1.0), magnify: true });
+            } else {
+                ui.p.icon(g::DELETE, a, if expanded { 19.0 } else { 17.0 }, c.dim);
+            }
             let s = ui.spot(a, tr("Recycle Bin"), 11.0, Act::Url("shell:RecycleBinFolder".into()));
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
             s.tip = Some(tr("Recycle Bin").into());
+            s.pic = Some("sys:recycle".into());
+        });
+    }
+    if let Some(dl) = st.downloads_dir.as_ref().filter(|_| st.cfg.bar.downloads_folder) {
+        let dl = dl.clone();
+        f.add(slot, |ui, r| {
+            let a = r.center(slot - 4.0, fh - 6.0);
+            let icon = rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0, icon_sz, icon_sz);
+            if let Some(b) = ui.st.icon(&dl) {
+                ui.out.sprites.push(Sprite { key: "sys:downloads".into(), r: icon, draw: Drawn::Icon(b, 1.0), magnify: true });
+            } else {
+                ui.p.icon(g::DOWNLOAD, a, if expanded { 19.0 } else { 17.0 }, c.dim);
+            }
+            let s = ui.spot(a, tr("Downloads"), 11.0, Act::Url(dl.clone()));
+            s.tip = Some(tr("Downloads").into());
+            s.pic = Some("sys:downloads".into());
         });
     }
     f.gap(5.0);
@@ -596,26 +621,11 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            if st.on_desktop() {
-                let day = Date::of(st.now);
-                let sub = if st.cfg.general.calendar == smooth_core::config::Calendar::Jalali { smooth_core::i18n::jalali_long_date(day) } else { smooth_core::i18n::long_date(day) };
-                let greet = greeting(st);
-                let w = f.sh.measure(&greet, 14.5, 600, None).0.max(f.sh.measure(&sub, 12.0, 400, None).0).ceil() + 2.0;
-                f.gap(20.0);
-                f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 4.2, c.accent));
-                f.gap(10.0);
-                f.add(w.clamp(120.0, 260.0), |ui, r| {
-                    ui.text(&greet, rect(r.x, 9.0, r.w, 20.0), 14.5, 600, c.text);
-                    ui.text(&sub, rect(r.x, 29.0, r.w, 17.0), 12.0, 400, c.dim);
-                });
-                f.gap(22.0);
-            } else {
-                f.gap(18.0);
-                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-                f.gap(9.0);
-                f.text(&greeting(st), 13.5, 600, c.text);
-                f.gap(20.0);
-            }
+            f.gap(18.0);
+            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+            f.gap(9.0);
+            f.text(&greeting(st), 13.5, 600, c.text);
+            f.gap(20.0);
         }
         Pill::Agents => {
             let list = st.busy_agents();

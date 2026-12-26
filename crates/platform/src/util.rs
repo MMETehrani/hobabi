@@ -244,6 +244,28 @@ pub fn empty_recycle_bin() {
         let _ = SHEmptyRecycleBinW(None, None, 0);
     }
 }
+/// Move one or more files/folders to the Windows Recycle Bin (undoable).
+pub fn recycle_files(paths: &[String]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let mut wide: Vec<u16> = Vec::new();
+    for p in paths {
+        wide.extend(p.encode_utf16());
+        wide.push(0);
+    }
+    wide.push(0);
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(wide.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16, ..Default::default() };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+/// Path to the user's Downloads folder.
+pub fn downloads_dir() -> Option<String> {
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let s = take(p);
+        (!s.is_empty()).then_some(s)
+    }
+}
 
 /// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
 pub fn earn_foreground() {

@@ -137,6 +137,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Magnify,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,6 +370,7 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    pub downloads_dir: Option<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -466,6 +468,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            downloads_dir: None,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),

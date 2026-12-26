@@ -538,6 +538,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Magnify => self.set(|c| c.bar.magnify_strength = v),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -1143,9 +1144,27 @@ impl App {
             None => self.after(Tick::Unhover, 350),
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
         if !files.is_empty() {
+            // Dragging files onto the Recycle Bin on the bar moves them safely to the Recycle Bin.
+            let on_bin = self.index(h).is_some_and(|n| {
+                let (cx, cy) = self.pointer();
+                let (x, y) = self.screens[n].point(cx - self.screens[n].m.x, cy - self.screens[n].m.y);
+                matches!(
+                    self.screens[n].hit(&self.st, x, y).and_then(|(s, p)| self.screens[n].spot(s, p?)),
+                    Some((spot, _)) if matches!(&spot.act, Act::Url(u) if u == "shell:RecycleBinFolder")
+                )
+            });
+            if on_bin {
+                let count = files.len();
+                util::thread("recycle", move || {
+                    util::recycle_files(&files);
+                });
+                self.say(tr("Moved to Recycle Bin"), &count.to_string());
+                self.after(Tick::Unhover, 400);
+                return;
+            }
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));

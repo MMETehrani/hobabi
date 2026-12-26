@@ -240,6 +240,7 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
+        st.downloads_dir = util::downloads_dir();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
@@ -2003,7 +2004,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_level != now.bar.magnify_level {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_strength != now.bar.magnify_strength {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

@@ -187,9 +187,12 @@ pub struct Bar {
     pub reserve_space: bool,
     pub magnify: bool,
     pub magnify_level: MagnifyLevel,
+    /// Continuous magnification strength (0.0 = subtle, 1.0 = strong macOS-style wave).
+    pub magnify_strength: f32,
     pub labels: bool,
     pub desktop_expand: bool,
     pub recycle_bin: bool,
+    pub downloads_folder: bool,
     pub recent_apps: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -322,9 +325,11 @@ impl Default for Bar {
             reserve_space: true,
             magnify: true,
             magnify_level: MagnifyLevel::Normal,
+            magnify_strength: 0.45,
             labels: true,
             desktop_expand: false,
             recycle_bin: false,
+            downloads_folder: false,
             recent_apps: false,
             pins: None,
             hidden_apps: vec![],
@@ -334,6 +339,17 @@ impl Default for Bar {
         }
     }
 }
+impl Bar {
+    /// Maximum icon scale under the pointer (1.12x – 1.90x).
+    pub fn magnify_factor(&self) -> f32 {
+        1.12 + 0.78 * self.magnify_strength.clamp(0.0, 1.0)
+    }
+    /// Horizontal wave reach in logical pixels (95 – 210, affecting ~3 to ~6 icons).
+    pub fn magnify_reach(&self) -> f32 {
+        95.0 + 115.0 * self.magnify_strength.clamp(0.0, 1.0)
+    }
+}
+
 impl Default for Home {
     fn default() -> Self {
         Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
@@ -423,6 +439,7 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.magnify_strength = if self.bar.magnify_strength.is_finite() { self.bar.magnify_strength.clamp(0.0, 1.0) } else { 0.45 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
