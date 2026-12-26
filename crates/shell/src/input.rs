@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, util, wins};
+use smooth_platform::{audio, clipboard, keys, layouts, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -948,6 +948,33 @@ impl App {
         }
         self.volume_shown();
     }
+    /// Win+Space: step to the next language and show it. The change itself comes when Win is let go.
+    fn next_layout(&mut self, back: bool) {
+        // A choice whose end we never saw, as when the screen was locked, is not one to go on from.
+        let going = self.st.layout_choice.filter(|_| self.st.layout_until.is_some_and(|t| t > Instant::now()));
+        if going.is_none() {
+            self.keyboard_language();
+        }
+        let st = &mut self.st;
+        if st.keyboards.len() < 2 {
+            return;
+        }
+        st.layout_choice = layouts::after(&st.keyboards, going.unwrap_or(st.keyboard), back);
+        // Shown for as long as the key is held.
+        st.layout_until = Some(Instant::now() + Duration::from_secs(10));
+        self.dirty |= topic::PILL;
+    }
+    /// Change to what was chosen, and show it a little longer.
+    fn use_layout(&mut self) {
+        let Some(id) = self.st.layout_choice.take() else { return };
+        if id != self.st.keyboard {
+            layouts::choose(wins::foreground(), id);
+            // Windows takes a moment to have it. `Key::Released` looks again whether it did.
+            self.st.keyboard = id;
+        }
+        self.st.layout_until = Some(Instant::now() + Duration::from_millis(800));
+        self.dirty |= topic::KEYBOARD | topic::PILL;
+    }
     fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
@@ -1349,6 +1376,12 @@ impl App {
             Key::Released => self.later(Tick::Keyboard, 120),
             Key::Clips => toggle(self, What::Clips),
             Key::Sound => toggle(self, What::Quick(Quick::Sound)),
+            Key::Layout(back) => self.next_layout(back),
+            Key::LayoutDone => self.use_layout(),
+            Key::LayoutNext => {
+                self.next_layout(false);
+                self.use_layout();
+            }
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Notifications => {
                 if self.st.cfg.bar.order.contains(&Island::Notifications) {
