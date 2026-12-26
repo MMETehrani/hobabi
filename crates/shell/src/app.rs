@@ -250,6 +250,7 @@ impl App {
         st.net_usage = store::load(&file("net.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.agy_ready = crate::install::agy_ready();
         st.autostart = crate::install::autostart();
         st.google_connected = os::google::is_connected();
         let to = Services {
@@ -1621,6 +1622,7 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.agy_ready = crate::install::agy_ready();
             }
             _ => {}
         }

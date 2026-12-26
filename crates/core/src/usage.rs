@@ -158,6 +158,44 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// What Antigravity CLI (`agy`) passes to a `statusLine` command on stdin (5-hour and weekly pools).
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let parse_win = |w: &Value, default_len: i64| -> Option<Window> {
+        let used = num(w, &["used_percentage", "used_percent", "usedPercent", "used"])
+            .or_else(|| num(w, &["remaining_percentage", "remaining_percent", "remainingPercent", "remaining"]).map(|r| 100.0 - r))?
+            .clamp(0.0, 100.0) as f32;
+        let resets_at = w
+            .get("resets_at")
+            .or_else(|| w.get("resetsAt"))
+            .or_else(|| w.get("reset_at"))
+            .or_else(|| w.get("resetAt"))
+            .and_then(moment)
+            .or_else(|| num(w, &["resets_in_seconds", "reset_in_seconds"]).map(|s| seen + secs(s)))
+            .unwrap_or(0);
+        let len = num(w, &["window_minutes", "windowDurationMins", "minutes"]).map(|m| length(Some(m))).unwrap_or(default_len);
+        let label = w.get("label").and_then(Value::as_str).unwrap_or_default();
+        let label = if ["", "5h", "Session", "Weekly", "7d", "Overall"].contains(&label) { String::new() } else { label.into() };
+        Some(Window { label, used, resets_at, length: len })
+    };
+    let mut windows = vec![];
+    if let Some(rl) = v.get("rate_limits").or_else(|| v.get("quota")).or_else(|| v.get("quotas")) {
+        for (keys, def_len) in [(&["five_hour", "fiveHour", "session", "primary"][..], 5 * 3600), (&["seven_day", "sevenDay", "weekly", "secondary"][..], 7 * DAY)] {
+            if let Some(w) = keys.iter().find_map(|k| rl.get(*k)).and_then(|w| parse_win(w, def_len)) {
+                windows.push(w);
+            }
+        }
+        if windows.is_empty() {
+            if let Some(arr) = rl.get("windows").and_then(Value::as_array) {
+                windows.extend(arr.iter().filter_map(|w| parse_win(w, 5 * 3600)));
+            } else if let Some(w) = parse_win(rl, 5 * 3600) {
+                windows.push(w);
+            }
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
@@ -261,6 +299,16 @@ mod tests {
         assert_eq!(p.windows, [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]);
         assert_eq!(claude(r#"{"rate_limits":{}}"#, 0), None);
         assert_eq!(claude("nope", 0), None);
+    }
+    #[test]
+    fn reads_antigravity() {
+        let p = antigravity(r#"{"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1000},"seven_day":{"used_percentage":41.2,"resets_at":2000}}}"#, 5).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str()), ("antigravity", "Antigravity"));
+        assert_eq!(p.windows, [win(23.5, 1000, 18000), win(41.2, 2000, 7 * DAY)]);
+        // Also supports remaining_percentage + ISO reset timestamp.
+        let p2 = antigravity(r#"{"quota":{"session":{"remaining_percentage":82,"resetsAt":"1970-01-01T00:05:00Z"},"weekly":{"remaining_percentage":60,"resetsAt":9000}}}"#, 10).unwrap();
+        assert_eq!(p2.windows, [win(18.0, 300, 18000), win(40.0, 9000, 7 * DAY)]);
+        assert_eq!(antigravity("{}", 0), None);
     }
     #[test]
     fn reads_the_last_codex_line() {

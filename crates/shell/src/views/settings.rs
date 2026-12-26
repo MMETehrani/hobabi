@@ -381,6 +381,11 @@ fn rows(l: &mut List, p: Page) {
                     l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
                 }
             }
+            if st.agy_ready {
+                l.row("Antigravity", tr("Connected: limits update while you use it"), 0.0);
+            } else {
+                l.button("Antigravity", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::AgySetup);
+            }
             if st.claude_ready {
                 l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
             } else {

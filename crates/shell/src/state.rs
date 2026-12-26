@@ -253,6 +253,7 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    AgySetup,
     GoogleConnect,
     GoogleSync,
     GoogleDisconnect,
@@ -493,6 +494,7 @@ pub struct State {
     pub switch: Vec<isize>,
     pub monitor: isize,
     pub claude_ready: bool,
+    pub agy_ready: bool,
     pub autostart: bool,
 }
 
@@ -584,6 +586,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             claude_ready: false,
+            agy_ready: false,
             autostart: false,
         }
     }

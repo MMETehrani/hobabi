@@ -462,6 +462,14 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
+            Act::AgySetup => {
+                match crate::install::agy_setup() {
+                    Ok(()) => self.say("Antigravity", tr("Connected. The limits appear after its next answer.")),
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+                self.st.agy_ready = crate::install::agy_ready();
+                self.dirty |= topic::VIEW | topic::LIMITS;
+            }
             Act::GoogleConnect => {
                 self.commit_field();
                 let (id, sec) = (self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone());
