@@ -6,7 +6,7 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
-use smooth_core::google::GoogleTask;
+use smooth_core::google::{GoogleTask, GoogleTaskList};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -123,8 +123,6 @@ pub enum Field {
     ClipCategory,
     /// Inline input for creating a new Start folder.
     StartFolder,
-    /// Path to a Start layout JSON file to import.
-    StartLayout,
     /// Google OAuth credentials in Settings.
     GoogleClientId,
     GoogleClientSecret,
@@ -173,6 +171,7 @@ pub enum Act {
     StartFolderDelete(usize),
     StartFolderAddApp(usize, String),
     StartFolderRemoveApp(usize, String),
+    ChooseStartLayout,
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -211,6 +210,7 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    EventSelect(Option<(i64, String)>),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -240,6 +240,8 @@ pub enum Act {
     GoogleConnect,
     GoogleSync,
     GoogleDisconnect,
+    GoogleList(Option<String>),
+    TodoToggleDoneFilter,
     GoogleTaskDone(usize),
     GoogleTaskDelete(usize),
     /// Ask for a new version now.
@@ -298,6 +300,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    Home,
 }
 
 /// What is known about new versions.
@@ -357,8 +360,22 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    Next(usize),
+    Next,
     Idle,
+}
+
+/// One event on a day's agenda (from `.ics`, Google Calendar, or a quick-added own event).
+#[derive(Clone, Debug)]
+pub struct AgendaItem {
+    pub start: i64,
+    pub end: i64,
+    pub title: String,
+    pub place: String,
+    pub color: Option<Color>,
+    pub description: String,
+    pub link: String,
+    pub all_day: bool,
+    pub own: Option<usize>,
 }
 
 pub struct State {
@@ -417,8 +434,12 @@ pub struct State {
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub google_events: Vec<Event>,
+    pub google_lists: Vec<GoogleTaskList>,
     pub google_tasks: Vec<GoogleTask>,
     pub google_connected: bool,
+    pub google_list: Option<String>,
+    pub todo_show_done: bool,
+    pub selected_event: Option<(i64, String)>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -507,8 +528,12 @@ impl State {
             towns: vec![],
             events: vec![],
             google_events: vec![],
+            google_lists: vec![],
             google_tasks: vec![],
             google_connected: false,
+            google_list: None,
+            todo_show_done: false,
+            selected_event: None,
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -617,8 +642,8 @@ impl State {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some(i) = self.next_event() {
-            Pill::Next(i)
+        } else if self.pill_event().is_some() {
+            Pill::Next
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -645,22 +670,48 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// An event starting within the hour.
-    fn next_event(&self) -> Option<usize> {
-        self.events.iter().position(|e| !e.all_day && e.start >= self.now - 300 && e.start <= self.now + 3600)
+    /// Ongoing timed event right now, or the next one starting within the hour.
+    /// Returns `(event, ongoing)`.
+    pub fn pill_event(&self) -> Option<(&Event, bool)> {
+        let mut all: Vec<&Event> = self.events.iter().chain(self.google_events.iter()).filter(|e| !e.all_day).collect();
+        all.sort_by_key(|e| e.start);
+        if let Some(e) = all.iter().copied().find(|e| e.start <= self.now && e.end.max(e.start + 60) > self.now) {
+            return Some((e, true));
+        }
+        all.into_iter().find(|e| e.start > self.now && e.start <= self.now + 3600).map(|e| (e, false))
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    /// Events of one day, own ones included, in chronological order.
+    pub fn agenda(&self, day: Date) -> Vec<AgendaItem> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
+        let mut v: Vec<AgendaItem> = self
             .events
             .iter()
             .chain(self.google_events.iter())
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
+            .map(|e| AgendaItem {
+                start: if e.all_day { a } else { e.start },
+                end: if e.all_day { b } else { e.end },
+                title: e.title.clone(),
+                place: e.place.clone(),
+                color: e.color,
+                description: e.description.clone(),
+                link: e.link.clone(),
+                all_day: e.all_day || e.end - e.start >= 86400,
+                own: None,
+            })
             .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| AgendaItem {
+            start: e.start,
+            end: e.start,
+            title: e.title.clone(),
+            place: String::new(),
+            color: None,
+            description: String::new(),
+            link: String::new(),
+            all_day: smooth_core::date::minutes(e.start) == 0,
+            own: Some(i),
+        }));
+        v.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
         v
     }
     pub fn unread(&self) -> usize {
@@ -675,10 +726,10 @@ mod tests {
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), start: d.at(0), end: d.add(2).at(0), all_day: true, ..Default::default() }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert_eq!((v.len(), v[0].start, v[0].end), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }

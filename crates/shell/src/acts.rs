@@ -111,6 +111,9 @@ impl App {
                     smooth_core::start_layout::remove_app(&mut c.bar.start_folders, idx, &id);
                 });
             }
+            Act::ChooseStartLayout => {
+                jobs::choose_start_layout(&self.link);
+            }
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -278,10 +281,19 @@ impl App {
 
             Act::Day(d) => {
                 self.st.day = d;
+                self.st.selected_event = None;
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
                 self.st.month ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::EventSelect(ev) => {
+                if self.st.selected_event == ev {
+                    self.st.selected_event = None;
+                } else {
+                    self.st.selected_event = ev;
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -442,22 +454,32 @@ impl App {
                 smooth_platform::google::disconnect();
                 self.st.google_connected = false;
                 self.st.google_events.clear();
+                self.st.google_lists.clear();
+                self.st.google_list = None;
                 self.st.google_tasks.clear();
                 self.cancel(Tick::Google);
                 self.dirty |= topic::VIEW | topic::AGENDA | topic::LISTS;
             }
+            Act::GoogleList(id) => {
+                self.st.google_list = id;
+                self.dirty |= topic::VIEW | topic::LISTS;
+            }
+            Act::TodoToggleDoneFilter => {
+                self.st.todo_show_done ^= true;
+                self.dirty |= topic::VIEW | topic::LISTS;
+            }
             Act::GoogleTaskDone(i) => {
                 if let Some(t) = self.st.google_tasks.get_mut(i) {
                     t.done ^= true;
-                    let (id, title, done) = (t.id.clone(), t.title.clone(), t.done);
-                    jobs::google_toggle_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), id, title, done);
+                    let (list_id, id, title, done) = (t.list_id.clone(), t.id.clone(), t.title.clone(), t.done);
+                    jobs::google_toggle_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), list_id, id, title, done);
                     self.dirty |= topic::LISTS;
                 }
             }
             Act::GoogleTaskDelete(i) => {
                 if i < self.st.google_tasks.len() {
                     let t = self.st.google_tasks.remove(i);
-                    jobs::google_delete_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), t.id);
+                    jobs::google_delete_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), t.list_id, t.id);
                     self.dirty |= topic::LISTS;
                 }
             }
@@ -606,8 +628,12 @@ impl App {
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
                         if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
-                            self.st.google_tasks.insert(0, smooth_core::google::GoogleTask { id: String::new(), title: e.title.clone(), done: false });
-                            jobs::google_add_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), e.title);
+                            let list_id = self.st.google_list.clone().or_else(|| self.st.google_lists.first().map(|l| l.id.clone())).unwrap_or_else(|| "@default".into());
+                            let due = (e.day != today).then_some(e.day);
+                            self.st
+                                .google_tasks
+                                .insert(0, smooth_core::google::GoogleTask { id: String::new(), list_id: list_id.clone(), title: e.title.clone(), done: false, notes: String::new(), due });
+                            jobs::google_add_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), list_id, e.title, due);
                             self.dirty |= topic::LISTS;
                         } else {
                             self.st.todos.push(Todo { text: e.title, done: false, day });
@@ -709,31 +735,6 @@ impl App {
                 self.st.start_folder_adding = false;
                 self.set_field(Some(Field::Search));
                 self.dirty |= topic::VIEW;
-            }
-            Field::StartLayout => {
-                let path = text.trim().trim_matches('"').to_string();
-                if let Ok(raw) = std::fs::read_to_string(&path) {
-                    let apps: Vec<(&str, &str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.name.as_str(), a.target.as_str())).collect();
-                    if let Some(imported) = smooth_core::start_layout::import_json(&raw, &apps) {
-                        let fc = imported.folders.len();
-                        let pc = imported.pins.len();
-                        self.set(|c| {
-                            if !imported.folders.is_empty() {
-                                c.bar.start_folders = imported.folders;
-                            }
-                            if !imported.pins.is_empty() {
-                                c.bar.start_pins = Some(imported.pins);
-                            }
-                        });
-                        self.say(tr("Start layout imported"), &format!("{fc} · {pc}"));
-                        clear(self);
-                        self.set_field(None);
-                    } else {
-                        self.say(tr("That did not work"), &path);
-                    }
-                } else if !path.is_empty() {
-                    self.say(tr("There is no such file"), &path);
-                }
             }
             Field::GoogleClientId | Field::GoogleClientSecret => self.set_field(None),
         }

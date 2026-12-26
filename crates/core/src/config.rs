@@ -49,6 +49,7 @@ choice!(Calendar { Jalali, Gregorian });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
+choice!(StartIconSize { Normal, Compact, Large });
 choice!(MagnifyLevel { Normal, Subtle, Strong });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -212,6 +213,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    pub timeline: bool,
+    pub event_alerts: bool,
     pub focus_minutes: i64,
 }
 
@@ -230,6 +233,11 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Columns in Start pinned & all-apps grids (6–10).
+    pub start_cols: u8,
+    pub start_icon_size: StartIconSize,
+    /// Show folder category tabs at the top of Start.
+    pub start_tabs: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -352,7 +360,7 @@ impl Bar {
 
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, timeline: false, event_alerts: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -362,7 +370,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, start_cols: 8, start_icon_size: StartIconSize::Normal, start_tabs: true }
     }
 }
 impl Default for Alerts {
@@ -445,6 +453,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.search.start_cols = self.search.start_cols.clamp(6, 10);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };

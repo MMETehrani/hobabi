@@ -1,6 +1,7 @@
-//! Google OAuth 2.0 (PKCE + loopback), DPAPI token storage, Calendar & Tasks sync.
+//! Google OAuth 2.0 (PKCE + loopback), DPAPI token storage, Calendar (with colors & secondary calendars) & Tasks (with lists & due dates) sync.
 use crate::{util, web};
-use smooth_core::google::{self, GoogleTask, Tokens};
+use smooth_core::date::Date;
+use smooth_core::google::{self, GoogleTask, GoogleTaskList, Tokens};
 use smooth_core::ics::Event;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -8,6 +9,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 use windows::Win32::Foundation::LocalFree;
 use windows::Win32::Security::Cryptography::*;
+
+pub type SyncData = (Vec<Event>, Vec<GoogleTaskList>, Vec<GoogleTask>);
 
 fn token_path() -> PathBuf {
     util::data_dir().join("google.bin")
@@ -137,50 +140,80 @@ fn valid_access_token(client_id: &str, client_secret: &str) -> Result<String, St
     Ok(t.access_token)
 }
 
-/// Fetch Google Calendar events (-7d .. +60d) and Google Tasks (`@default` list).
-pub fn sync(client_id: &str, client_secret: &str) -> Result<(Vec<Event>, Vec<GoogleTask>), String> {
+/// Fetch Google Calendar events across selected calendars (with colors, descriptions & links)
+/// and all Google Tasks lists + tasks (with due dates & notes).
+pub fn sync(client_id: &str, client_secret: &str) -> Result<SyncData, String> {
     let token = valid_access_token(client_id, client_secret)?;
     let auth = format!("Bearer {token}");
     let now = util::now();
     let tmin = google::utc_to_rfc3339(now - 7 * 86_400);
     let tmax = google::utc_to_rfc3339(now + 60 * 86_400);
-    let cal_url = format!(
-        "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin={}&timeMax={}",
-        smooth_core::search::encode(&tmin),
-        smooth_core::search::encode(&tmax)
-    );
-    let cal_json = web::request("GET", &cal_url, &[("Authorization", &auth)], None).map_err(|e| e.message())?;
-    let events = google::parse_calendar_events(&cal_json, &util::to_local);
 
-    let tasks_url = "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?showCompleted=true&showHidden=false&maxResults=100";
-    let tasks_json = web::request("GET", tasks_url, &[("Authorization", &auth)], None).map_err(|e| e.message())?;
-    let tasks = google::parse_tasks(&tasks_json);
-    Ok((events, tasks))
+    // Fetch calendar list so secondary calendars and each calendar's own color work seamlessly;
+    // falls back cleanly to `primary` if the older token only had `calendar.events` scope.
+    let calendars = web::request("GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=12", &[("Authorization", &auth)], None)
+        .ok()
+        .map(|raw| google::parse_calendar_list(&raw))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec![("primary".to_string(), None)]);
+
+    let mut events = vec![];
+    for (cal_id, cal_color) in calendars.into_iter().take(6) {
+        let cal_url = format!(
+            "https://www.googleapis.com/calendar/v3/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin={}&timeMax={}",
+            smooth_core::search::encode(&cal_id),
+            smooth_core::search::encode(&tmin),
+            smooth_core::search::encode(&tmax)
+        );
+        if let Ok(cal_json) = web::request("GET", &cal_url, &[("Authorization", &auth)], None) {
+            events.extend(google::parse_calendar_events_with_color(&cal_json, cal_color, &util::to_local));
+        }
+    }
+    events.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
+
+    let mut lists = web::request("GET", "https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=10", &[("Authorization", &auth)], None)
+        .ok()
+        .map(|raw| google::parse_task_lists(&raw))
+        .unwrap_or_default();
+    if lists.is_empty() {
+        lists.push(GoogleTaskList { id: "@default".into(), title: "Tasks".into() });
+    }
+    let mut tasks = vec![];
+    for list in lists.iter().take(6) {
+        let url = format!("https://tasks.googleapis.com/tasks/v1/lists/{}/tasks?showCompleted=true&showHidden=false&maxResults=100", smooth_core::search::encode(&list.id));
+        if let Ok(raw) = web::request("GET", &url, &[("Authorization", &auth)], None) {
+            tasks.extend(google::parse_tasks_in(&raw, &list.id));
+        }
+    }
+    Ok((events, lists, tasks))
 }
 
-pub fn add_task(client_id: &str, client_secret: &str, title: &str) -> Result<GoogleTask, String> {
+pub fn add_task(client_id: &str, client_secret: &str, list_id: &str, title: &str, due: Option<Date>) -> Result<GoogleTask, String> {
     let token = valid_access_token(client_id, client_secret)?;
     let auth = format!("Bearer {token}");
-    let body = google::build_task_json(title, false);
-    let raw = web::request("POST", "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks", &[("Authorization", &auth), ("Content-Type", "application/json")], Some(body.as_bytes()))
-        .map_err(|e| e.message())?;
+    let list_id = if list_id.is_empty() { "@default" } else { list_id };
+    let body = google::build_task_json(title, false, due);
+    let url = format!("https://tasks.googleapis.com/tasks/v1/lists/{}/tasks", smooth_core::search::encode(list_id));
+    let raw = web::request("POST", &url, &[("Authorization", &auth), ("Content-Type", "application/json")], Some(body.as_bytes())).map_err(|e| e.message())?;
     let id = google::parse_created_task_id(&raw);
-    Ok(GoogleTask { id, title: title.to_string(), done: false })
+    Ok(GoogleTask { id, list_id: list_id.to_string(), title: title.to_string(), done: false, notes: String::new(), due })
 }
 
-pub fn toggle_task(client_id: &str, client_secret: &str, id: &str, title: &str, done: bool) -> Result<(), String> {
+pub fn toggle_task(client_id: &str, client_secret: &str, list_id: &str, id: &str, title: &str, done: bool) -> Result<(), String> {
     let token = valid_access_token(client_id, client_secret)?;
     let auth = format!("Bearer {token}");
-    let body = google::build_task_json(title, done);
-    let url = format!("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/{}", smooth_core::search::encode(id));
+    let list_id = if list_id.is_empty() { "@default" } else { list_id };
+    let body = google::build_task_json(title, done, None);
+    let url = format!("https://tasks.googleapis.com/tasks/v1/lists/{}/tasks/{}", smooth_core::search::encode(list_id), smooth_core::search::encode(id));
     web::request("PATCH", &url, &[("Authorization", &auth), ("Content-Type", "application/json")], Some(body.as_bytes())).map_err(|e| e.message())?;
     Ok(())
 }
 
-pub fn delete_task(client_id: &str, client_secret: &str, id: &str) -> Result<(), String> {
+pub fn delete_task(client_id: &str, client_secret: &str, list_id: &str, id: &str) -> Result<(), String> {
     let token = valid_access_token(client_id, client_secret)?;
     let auth = format!("Bearer {token}");
-    let url = format!("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/{}", smooth_core::search::encode(id));
+    let list_id = if list_id.is_empty() { "@default" } else { list_id };
+    let url = format!("https://tasks.googleapis.com/tasks/v1/lists/{}/tasks/{}", smooth_core::search::encode(list_id), smooth_core::search::encode(id));
     web::request("DELETE", &url, &[("Authorization", &auth)], None).map_err(|e| e.message())?;
     Ok(())
 }

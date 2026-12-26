@@ -143,6 +143,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Home => Act::Open(What::Home),
                     },
                 )
             }
@@ -153,6 +154,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Next => (st.pill_event().map_or_else(|| tr("Home").to_string(), |(e, _)| e.title.clone()), Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -824,17 +826,32 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
-        Pill::Next(i) => {
-            let e = &st.events[i];
-            let min = (e.start - st.now + 59) / 60;
+        Pill::Next => {
+            let Some((e, ongoing)) = st.pill_event() else { return };
+            let col = e.color.unwrap_or(c.accent);
+            f.gap(14.0);
+            if ongoing {
+                f.add(16.0, |ui, r| {
+                    ui.p.circle(r.cx(), r.cy(), 7.0, col.alpha(0.26));
+                    ui.p.circle(r.cx(), r.cy(), 3.8, col);
+                });
+                f.gap(8.0);
+                let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                f.gap(8.0);
+                let left = ((e.end - st.now + 59) / 60).max(1);
+                let tag = if e.end > e.start { format!("{left} min {}", tr("left")) } else { tr("now").to_string() };
+                f.text(&tag, 12.0, 600, col);
+            } else {
+                let min = ((e.start - st.now + 59) / 60).max(1);
+                f.icon(g::CALENDAR, 15.0, col);
+                f.gap(10.0);
+                let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                f.gap(8.0);
+                f.text(&format!("{} {min} min", tr("in")), 12.5, 400, c.dim);
+            }
             f.gap(16.0);
-            f.icon(g::CALENDAR, 15.0, c.accent);
-            f.gap(10.0);
-            let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
-            f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
-            f.gap(8.0);
-            f.text(&if min > 0 { format!("{} {min} min", tr("in")) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            f.gap(18.0);
         }
     }
 }

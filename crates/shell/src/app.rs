@@ -162,6 +162,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// Calendar events already notified: `(title, start, is_start_alert)`.
+    alerted_events: std::collections::HashSet<(String, i64, bool)>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -277,6 +279,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            alerted_events: Default::default(),
             agents_at: None,
             hover: None,
             pointer: None,
@@ -518,12 +521,13 @@ impl App {
         match t {
             Tick::Minute => {
                 self.st.now = util::local_now();
-                self.dirty |= topic::CLOCK | topic::AGENDA;
+                self.dirty |= topic::CLOCK | topic::AGENDA | topic::PILL;
                 self.power();
                 if self.visible && self.st.net.bluetooth == Some(true) {
                     let _ = self.to.net.send(net::Cmd::BluetoothRefresh);
                 }
                 self.screen_time();
+                self.check_event_alerts();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -1035,11 +1039,21 @@ impl App {
                 Err(e) => self.say(tr("That did not work"), &e),
             },
             Msg::GoogleSync(res) => {
-                if let Ok((events, tasks)) = res {
+                if let Ok((events, lists, tasks)) = res {
                     st.google_events = events;
+                    st.google_lists = lists;
+                    if let Some(cur) = &st.google_list {
+                        if !st.google_lists.iter().any(|l| &l.id == cur) {
+                            st.google_list = None;
+                        }
+                    }
                     st.google_tasks = tasks;
-                    self.dirty |= topic::AGENDA | topic::LISTS | topic::PILL;
+                    self.check_event_alerts();
+                    self.dirty |= topic::AGENDA | topic::LISTS | topic::PILL | topic::VIEW;
                 }
+            }
+            Msg::ImportStartLayout(path) => {
+                self.import_start_layout(&path);
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1565,6 +1579,7 @@ impl App {
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                self.st.selected_event = None;
             }
             What::Quick(q) => {
                 self.st.mode = power::mode();
@@ -1720,6 +1735,74 @@ impl App {
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
+    }
+
+    /// Import Start folders and pinned apps from a JSON layout file.
+    pub fn import_start_layout(&mut self, path: &str) -> bool {
+        let path = path.trim().trim_matches('"');
+        if path.is_empty() {
+            return false;
+        }
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            self.say(tr("There is no such file"), path);
+            return false;
+        };
+        let apps: Vec<(&str, &str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.name.as_str(), a.target.as_str())).collect();
+        if let Some(imported) = smooth_core::start_layout::import_json(&raw, &apps) {
+            let fc = imported.folders.len();
+            let pc = imported.pins.len();
+            self.set(|c| {
+                if !imported.folders.is_empty() {
+                    c.bar.start_folders = imported.folders;
+                }
+                if !imported.pins.is_empty() {
+                    c.bar.start_pins = Some(imported.pins);
+                }
+            });
+            self.say(tr("Start layout imported"), &format!("{fc} · {pc}"));
+            true
+        } else {
+            self.say(tr("That did not work"), path);
+            false
+        }
+    }
+
+    /// Notify in the pill 10 minutes before and at the start of upcoming calendar events.
+    fn check_event_alerts(&mut self) {
+        if !self.st.cfg.home.event_alerts || self.quiet() {
+            return;
+        }
+        let now = self.st.now;
+        self.alerted_events.retain(|(_, start, _)| *start >= now - 86_400);
+        let candidates: Vec<(String, i64, String, String)> = self
+            .st
+            .events
+            .iter()
+            .chain(self.st.google_events.iter())
+            .filter(|e| !e.all_day)
+            .map(|e| (e.title.clone(), e.start, e.place.clone(), e.link.clone()))
+            .chain(self.st.own.iter().filter(|e| smooth_core::date::minutes(e.start) > 0).map(|e| (e.title.clone(), e.start, String::new(), String::new())))
+            .collect();
+        for (title, start, place, link) in candidates {
+            let diff = start - now;
+            let (is_start, label) = if (-120..=0).contains(&diff) {
+                (true, tr("Starting now").to_string())
+            } else if (1..=600).contains(&diff) {
+                let m = ((diff + 59) / 60).max(1);
+                (false, format!("{} {m} min", tr("Starts in")))
+            } else {
+                continue;
+            };
+            if self.alerted_events.insert((title.clone(), start, is_start)) {
+                let body = if place.is_empty() { label } else { format!("{label} · {place}") };
+                let has_link = !link.is_empty();
+                let n = notify::Note { id: 0, app: tr("Calendar").into(), aumid: String::new(), title: title.clone(), body: body.clone(), at: util::now(), face: None, link: has_link.then_some(link) };
+                self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds.max(8) as u64), to: if has_link { To::Sender } else { To::Home } });
+                crate::uia::announce(self, &format!("{title} {body}"));
+                self.dirty |= topic::NOTES | topic::PILL;
+                break;
+            }
+        }
     }
     /// A tray app can only take focus for its menu if the foreground app grants it.
     pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32) {

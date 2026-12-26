@@ -271,6 +271,10 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            if cfg.home.calendar {
+                l.toggle(tr("Timeline view"), tr("Show day events on an hourly timeline"), cfg.home.timeline, |c| c.home.timeline ^= true);
+                l.toggle(tr("Event reminders"), tr("Notify in the pill before and when calendar events start"), cfg.home.event_alerts, |c| c.home.event_alerts ^= true);
+            }
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -283,9 +287,16 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
+            l.pick(tr("Columns"), "", picks!(cfg.search.start_cols, search.start_cols; "6" => 6, "7" => 7, "8" => 8, "9" => 9, "10" => 10));
+            l.pick(
+                tr("Icon size"),
+                "",
+                picks!(cfg.search.start_icon_size, search.start_icon_size; tr("Compact") => StartIconSize::Compact, tr("Normal") => StartIconSize::Normal, tr("Large") => StartIconSize::Large),
+            );
+            l.toggle(tr("Show folder tabs"), tr("Switch between pinned folders at the top of Start"), cfg.search.start_tabs, |c| c.search.start_tabs ^= true);
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
-            l.field(tr("Import layout"), tr("JSON file with folders and pinned apps"), Field::StartLayout, "C:\\…\\start-layout.json");
+            l.button(tr("Import layout"), tr("JSON file with folders and pinned apps"), tr("Choose file…"), Act::ChooseStartLayout);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }

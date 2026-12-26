@@ -87,6 +87,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
+            st.cfg.home.timeline = true;
             What::Home
         }
         "notes" => {
@@ -181,7 +182,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.code = None;
                 }
                 if mode == "next" {
-                    st.events[0].start = st.now + 720;
+                    st.events[0].start = st.now - 600;
+                    st.events[0].end = st.now + 1200;
                 }
                 What::Island(Island::Pill)
             }
@@ -621,8 +623,30 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
-    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
-    st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
+    st.google_connected = true;
+    st.google_lists = vec![smooth_core::google::GoogleTaskList { id: "L1".into(), title: "My Tasks".into() }, smooth_core::google::GoogleTaskList { id: "L2".into(), title: "Work".into() }];
+    st.google_tasks = vec![
+        smooth_core::google::GoogleTask { id: "g1".into(), list_id: "L2".into(), title: "Prepare sprint demo".into(), done: false, notes: "Include Smooth timeline & tabs".into(), due: Some(day) },
+        smooth_core::google::GoogleTask { id: "g2".into(), list_id: "L1".into(), title: "Buy coffee beans".into(), done: false, notes: String::new(), due: Some(day.add(-1)) },
+        smooth_core::google::GoogleTask { id: "g3".into(), list_id: "L2".into(), title: "Review PR #42".into(), done: true, notes: String::new(), due: None },
+    ];
+    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64, col: Option<&str>, desc: &str, link: &str| Event {
+        title: t.into(),
+        place: place.into(),
+        start: day.add(d).at(m),
+        end: day.add(d).at(m + len),
+        all_day: false,
+        color: col.and_then(smooth_core::google::event_color),
+        description: desc.into(),
+        link: link.into(),
+    };
+    st.events = vec![
+        ev("Design review", "Google Meet", 0, 960, 60, Some("7"), "Walk through calendar timeline & Start menu tabs.", "https://meet.google.com/abc-defg-hij"),
+        ev("Dinner with Ola", "Old Town", 0, 1140, 90, Some("6"), "", ""),
+        ev("Dentist", "", 2, 600, 30, Some("11"), "", ""),
+        ev("Release day", "", 4, 540, 60, Some("2"), "", ""),
+    ];
+    st.selected_event = Some((st.events[0].start, st.events[0].title.clone()));
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
     st.weather = Some(Weather {
         temp: 17.0,

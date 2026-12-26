@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// An app being dragged inside the Start menu (to reorder or drop into a folder).
+    StartApp(String),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -133,6 +135,12 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (Slot::Pop, Some(key)) if far > APP_DRAG && self.panel() == Some(&What::Start) => {
+                        let place = *place;
+                        self.hide_tip();
+                        self.feel(n, Slot::Pop, place, None);
+                        self.grab = Grab::StartApp(key);
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -167,6 +175,15 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::StartApp(..) => {
+                // Highlight the folder tile, folder tab, or app tile under the pointer as drop feedback.
+                let hit = self.screens[n].hit(&self.st, x, y);
+                let place = match hit {
+                    Some((Slot::Pop, p)) => p,
+                    _ => None,
+                };
+                let _ = self.screens[n].with(&self.st, self.motion, Slot::Pop, |cx, s| s.page.hover(cx, place));
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -467,6 +484,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::StartApp(id) => self.drop_start_app(n, &id, x, y),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -495,6 +513,7 @@ impl App {
                     self.drop_app(n, &id);
                 }
             }
+            Grab::StartApp(..) => {}
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -579,6 +598,60 @@ impl App {
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
+        }
+    }
+    fn drop_start_app(&mut self, n: usize, id: &str, x: f32, y: f32) {
+        let Some((Slot::Pop, Some(place))) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some(act) = self.screens[n].spot(Slot::Pop, place).map(|(s, _)| s.act.clone()) else { return };
+        let cur_folder = self.st.start_folder;
+        match act {
+            Act::StartFolderOpen(Some(target)) => {
+                let id = id.to_string();
+                self.set(move |c| {
+                    if let Some(from) = cur_folder.filter(|f| *f != target) {
+                        smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
+                    }
+                    smooth_core::start_layout::add_app(&mut c.bar.start_folders, target, &id);
+                });
+            }
+            Act::StartFolderOpen(None) => {
+                if let Some(from) = cur_folder {
+                    let id = id.to_string();
+                    let base = self.st.pins().to_vec();
+                    self.set(move |c| {
+                        smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
+                        let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                        if !pins.iter().any(|p| p == &id) {
+                            pins.push(id.clone());
+                        }
+                    });
+                }
+            }
+            Act::Launch(target) if target != id => {
+                let id = id.to_string();
+                if let Some(fi) = cur_folder {
+                    self.set(move |c| {
+                        if let Some(f) = c.bar.start_folders.get_mut(fi) {
+                            if let (Some(a), Some(b)) = (f.apps.iter().position(|x| x == &id), f.apps.iter().position(|x| x == &target)) {
+                                move_item(&mut f.apps, a, b);
+                            }
+                        }
+                    });
+                } else {
+                    let base = self.st.pins().to_vec();
+                    self.set(move |c| {
+                        let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                        if let Some(b) = pins.iter().position(|x| x == &target) {
+                            if let Some(a) = pins.iter().position(|x| x == &id) {
+                                move_item(pins, a, b);
+                            } else {
+                                pins.insert(b, id.clone());
+                            }
+                        }
+                    });
+                }
+            }
+            _ => {}
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
