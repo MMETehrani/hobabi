@@ -100,7 +100,7 @@ pub fn draw(ui: &mut Ui) {
             .map(|t| {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
-                    Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
+                    Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count() + st.google_tasks.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
@@ -226,7 +226,7 @@ fn timer(ui: &mut Ui, r: Rect) {
 fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
-        Tab::Todo => st.todos.len(),
+        Tab::Todo => st.google_tasks.len() + st.todos.len(),
         Tab::Notes => st.notes.len(),
     }
 }
@@ -283,6 +283,25 @@ pub fn body(ui: &mut Ui) {
             ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
+            for (i, t) in st.google_tasks.iter().enumerate() {
+                let mut r = a.cut_top(h);
+                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let s = ui.spot(hit, &t.title, 10.0, Act::GoogleTaskDone(i));
+                s.role = Role::Toggle(t.done);
+                r.cut_left(8.0);
+                let b = r.cut_left(20.0).center(18.0, 18.0);
+                if t.done {
+                    ui.p.fill(b, 6.0, c.accent);
+                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
+                } else {
+                    ui.p.stroke(b, 6.0, 1.6, c.accent);
+                }
+                r.cut_left(10.0);
+                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::GoogleTaskDelete(i));
+                let badge = r.cut_right(18.0);
+                ui.center("G", badge, 10.5, 600, c.faint);
+                ui.text(&t.title, r, 13.0, 400, if t.done { c.faint } else { c.text });
+            }
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);

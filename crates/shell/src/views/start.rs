@@ -13,11 +13,22 @@ const ROW: f32 = 50.0;
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
 
-/// What is pinned in Start: the user's choice, or else the taskbar's pins.
+/// What is pinned in Start (excluding apps already placed inside folders): the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
-    match &st.cfg.bar.start_pins {
+    let mut v = match &st.cfg.bar.start_pins {
         Some(p) => p.clone(),
         None => st.pins().to_vec(),
+    };
+    if !st.cfg.bar.start_folders.is_empty() {
+        v.retain(|id| !st.cfg.bar.start_folders.iter().any(|f| f.apps.iter().any(|a| a == id)));
+    }
+    v
+}
+fn pinned_count(st: &State) -> usize {
+    if let Some(f) = st.start_folder.and_then(|i| st.cfg.bar.start_folders.get(i)) {
+        f.apps.len()
+    } else {
+        st.cfg.bar.start_folders.len() + pinned(st).len()
     }
 }
 /// The apps listed below the pins.
@@ -39,11 +50,11 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
-    let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
+    let pins = pinned_count(st).div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
-    let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
+    let list = 34.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
@@ -58,8 +69,8 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
+    let list = 34.0
+        + pinned_count(st).div_ceil(COLS).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
         + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
     ui.out.body = Some((a, list));
@@ -99,17 +110,71 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
 
+fn folder_tile(ui: &mut Ui, r: Rect, idx: usize, name: &str, apps: &[String]) {
+    let c = ui.c;
+    let q = r.inset(4.0, 3.0);
+    ui.spot(q, name, 16.0, Act::StartFolderOpen(Some(idx))).alt = Act::Open(What::Menu(Menu::StartFolder(idx)));
+    let box_r = rect(q.cx() - 24.0, q.y + 8.0, 48.0, 48.0);
+    ui.p.fill(box_r, 12.0, c.card);
+    ui.p.stroke(box_r, 12.0, 1.0, c.line);
+    if apps.is_empty() {
+        ui.p.icon(g::FOLDER, box_r, 20.0, c.dim);
+    } else {
+        for (i, id) in apps.iter().take(4).enumerate() {
+            let (col, row) = ((i % 2) as f32, (i / 2) as f32);
+            let ir = rect(box_r.x + 5.0 + col * 20.0, box_r.y + 5.0 + row * 20.0, 18.0, 18.0);
+            let key = ui.st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
+            ui.picture(&IconRef::App(key.into()), ir);
+        }
+    }
+    ui.center(name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, c.text);
+}
+
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-    let pins = pinned(st);
-    if pins.is_empty() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
-    }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
+    if let Some((idx, folder)) = st.start_folder.and_then(|i| Some((i, st.cfg.bar.start_folders.get(i)?))) {
+        let mut head = a.cut_top(34.0).inset(4.0, 0.0);
+        ui.icon_button(head.cut_left(30.0).center(28.0, 28.0), g::BACK, tr("Back"), Act::StartFolderOpen(None));
+        head.cut_left(6.0);
+        ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::DELETE, tr("Delete folder"), Act::StartFolderDelete(idx));
+        ui.text(&folder.name, head, 13.5, 600, c.text);
+        if folder.apps.is_empty() {
+            ui.text(tr("Right-click an app to add it to this folder"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
+        }
+        for row in folder.apps.chunks(COLS) {
+            for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+                tile(ui, r, id);
+            }
+        }
+    } else {
+        let mut head = a.cut_top(34.0).inset(6.0, 0.0);
+        if st.start_folder_adding {
+            ui.field(head.cut_right(190.0).inset(0.0, 2.0), Field::StartFolder, tr("New folder…"), Some(g::ADD), 12.0);
+        } else {
+            let lbl = tr("New folder");
+            let w = ui.p.measure(lbl, 12.5, 600) + 46.0;
+            ui.button(head.cut_right(w).inset(0.0, 3.0), Some(g::ADD), lbl, Kind::Quiet, Act::StartFolderAddStart);
+        }
+        ui.text(tr("Pinned"), head, 13.0, 600, c.dim);
+        let pins = pinned(st);
+        let total = st.cfg.bar.start_folders.len() + pins.len();
+        if total == 0 {
+            ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
+        }
+        enum PinItem<'a> {
+            Folder(usize, &'a str, &'a [String]),
+            App(&'a str),
+        }
+        let mut items: Vec<PinItem> = st.cfg.bar.start_folders.iter().enumerate().map(|(i, f)| PinItem::Folder(i, &f.name, &f.apps)).collect();
+        items.extend(pins.iter().map(|id| PinItem::App(id)));
+        for row in items.chunks(COLS) {
+            for (item, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+                match item {
+                    PinItem::Folder(i, name, apps) => folder_tile(ui, r, *i, name, apps),
+                    PinItem::App(id) => tile(ui, r, id),
+                }
+            }
         }
     }
     if recent(st) > 0 {

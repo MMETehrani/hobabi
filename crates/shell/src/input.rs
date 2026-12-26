@@ -750,6 +750,15 @@ impl App {
                         self.sync_clip_note();
                         self.dirty |= topic::VIEW;
                     }
+                    Some(Field::StartFolder) => {
+                        self.st.start_folder_adding = false;
+                        self.set_field(Some(Field::Search));
+                        self.dirty |= topic::VIEW;
+                    }
+                    _ if self.panel() == Some(&What::Start) && self.st.start_folder.is_some() => {
+                        self.st.start_folder = None;
+                        self.dirty |= topic::VIEW;
+                    }
                     _ => self.close(true),
                 }
                 return;

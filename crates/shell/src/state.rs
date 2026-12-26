@@ -6,6 +6,7 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::google::GoogleTask;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -60,6 +61,7 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartFolder(usize),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -118,6 +120,13 @@ pub enum Field {
     ClipNote,
     /// Inline input for adding a new clipboard category.
     ClipCategory,
+    /// Inline input for creating a new Start folder.
+    StartFolder,
+    /// Path to a Start layout JSON file to import.
+    StartLayout,
+    /// Google OAuth credentials in Settings.
+    GoogleClientId,
+    GoogleClientSecret,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,6 +142,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -156,6 +166,11 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StartFolderOpen(Option<usize>),
+    StartFolderAddStart,
+    StartFolderDelete(usize),
+    StartFolderAddApp(usize, String),
+    StartFolderRemoveApp(usize, String),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -220,6 +235,11 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    GoogleConnect,
+    GoogleSync,
+    GoogleDisconnect,
+    GoogleTaskDone(usize),
+    GoogleTaskDelete(usize),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -392,6 +412,9 @@ pub struct State {
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub google_events: Vec<Event>,
+    pub google_tasks: Vec<GoogleTask>,
+    pub google_connected: bool,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -417,6 +440,8 @@ pub struct State {
     pub sort: Sort,
     pub clip_cat: Option<String>,
     pub clip_cat_adding: bool,
+    pub start_folder: Option<usize>,
+    pub start_folder_adding: bool,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -475,6 +500,9 @@ impl State {
             weather: None,
             towns: vec![],
             events: vec![],
+            google_events: vec![],
+            google_tasks: vec![],
+            google_connected: false,
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -497,6 +525,8 @@ impl State {
             sort: Sort::All,
             clip_cat: None,
             clip_cat_adding: false,
+            start_folder: None,
+            start_folder_adding: false,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
@@ -614,6 +644,7 @@ impl State {
         let mut v: Vec<_> = self
             .events
             .iter()
+            .chain(self.google_events.iter())
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
             .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
             .collect();

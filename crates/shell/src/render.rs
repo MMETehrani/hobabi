@@ -492,6 +492,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
+    st.cfg.bar.start_folders = vec![
+        smooth_core::config::StartFolder { name: "Office".into(), apps: vec![ids[1].clone(), ids[2].clone(), ids[3].clone(), ids[6].clone()] },
+        smooth_core::config::StartFolder { name: "Develop".into(), apps: vec![ids[4].clone(), ids[5].clone()] },
+    ];
     st.tasks = ids
         .iter()
         .enumerate()

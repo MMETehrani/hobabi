@@ -70,11 +70,24 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if let Some(idx) = st.start_folder.filter(|idx| st.cfg.bar.start_folders.get(*idx).is_some_and(|f| f.apps.iter().any(|a| a == id))) {
+                v.push(i(g::CLOSE, tr("Remove from folder"), Act::StartFolderRemoveApp(idx, id.clone())));
+            } else if !st.cfg.bar.start_folders.is_empty() {
+                v.push(None);
+                for (idx, f) in st.cfg.bar.start_folders.iter().enumerate().take(8) {
+                    if !f.apps.iter().any(|a| a == id) {
+                        v.push(i(g::FOLDER, &format!("{} {}", tr("Add to"), f.name), Act::StartFolderAddApp(idx, id.clone())));
+                    }
+                }
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
             v
+        }
+        Menu::StartFolder(idx) => {
+            vec![i(g::FOLDER, tr("Open"), Act::StartFolderOpen(Some(*idx))), None, bad(g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
@@ -103,6 +116,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+            i(g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)),
             i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
             None,
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),

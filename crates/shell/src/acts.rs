@@ -80,6 +80,37 @@ impl App {
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
             }
+            Act::StartFolderOpen(idx) => {
+                self.st.start_folder = idx;
+                self.st.start_folder_adding = false;
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartFolderAddStart => {
+                self.st.start_folder_adding = true;
+                self.st.drafts.insert(Field::StartFolder, TextBox::default());
+                self.set_field(Some(Field::StartFolder));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::StartFolderDelete(idx) => {
+                if self.st.start_folder == Some(idx) {
+                    self.st.start_folder = None;
+                } else if let Some(cur) = self.st.start_folder.filter(|c| *c > idx) {
+                    self.st.start_folder = Some(cur - 1);
+                }
+                self.set(|c| {
+                    smooth_core::start_layout::remove_folder(&mut c.bar.start_folders, idx);
+                });
+            }
+            Act::StartFolderAddApp(idx, id) => {
+                self.set(move |c| {
+                    smooth_core::start_layout::add_app(&mut c.bar.start_folders, idx, &id);
+                });
+            }
+            Act::StartFolderRemoveApp(idx, id) => {
+                self.set(move |c| {
+                    smooth_core::start_layout::remove_app(&mut c.bar.start_folders, idx, &id);
+                });
+            }
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -273,6 +304,7 @@ impl App {
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
+                    Session::Hibernate => util::session::hibernate(),
                     Session::SignOut => util::session::sign_out(),
                     Session::Restart => util::session::restart(),
                     Session::ShutDown => util::session::shut_down(),
@@ -392,6 +424,42 @@ impl App {
                 }
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
+            }
+            Act::GoogleConnect => {
+                self.commit_field();
+                let (id, sec) = (self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone());
+                if id.trim().is_empty() {
+                    self.say("Google", tr("Enter your Client ID first"));
+                } else {
+                    self.say("Google", tr("Finish sign-in in your browser"));
+                    jobs::google_connect(&self.link, id, sec);
+                }
+            }
+            Act::GoogleSync => {
+                self.later(Tick::Google, 0);
+            }
+            Act::GoogleDisconnect => {
+                smooth_platform::google::disconnect();
+                self.st.google_connected = false;
+                self.st.google_events.clear();
+                self.st.google_tasks.clear();
+                self.cancel(Tick::Google);
+                self.dirty |= topic::VIEW | topic::AGENDA | topic::LISTS;
+            }
+            Act::GoogleTaskDone(i) => {
+                if let Some(t) = self.st.google_tasks.get_mut(i) {
+                    t.done ^= true;
+                    let (id, title, done) = (t.id.clone(), t.title.clone(), t.done);
+                    jobs::google_toggle_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), id, title, done);
+                    self.dirty |= topic::LISTS;
+                }
+            }
+            Act::GoogleTaskDelete(i) => {
+                if i < self.st.google_tasks.len() {
+                    let t = self.st.google_tasks.remove(i);
+                    jobs::google_delete_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), t.id);
+                    self.dirty |= topic::LISTS;
+                }
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
@@ -531,11 +599,21 @@ impl App {
                 let day = if f == Field::Agenda && e.day == today { self.st.day } else { e.day };
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
-                        self.st.todos.push(Todo { text: e.title, done: false, day });
-                        self.todos_changed();
+                        if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
+                            self.st.google_tasks.insert(0, smooth_core::google::GoogleTask { id: String::new(), title: e.title.clone(), done: false });
+                            jobs::google_add_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), e.title);
+                            self.dirty |= topic::LISTS;
+                        } else {
+                            self.st.todos.push(Todo { text: e.title, done: false, day });
+                            self.todos_changed();
+                        }
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                        let start = day.at(m.unwrap_or(0));
+                        if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
+                            jobs::google_add_event(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), e.title.clone(), start);
+                        }
+                        self.st.own.push(OwnEvent { title: e.title, start });
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;
@@ -614,6 +692,44 @@ impl App {
                 self.set_field(Some(Field::Clips));
                 self.dirty |= topic::VIEW;
             }
+            Field::StartFolder => {
+                if !text.is_empty() {
+                    let name = text.clone();
+                    self.set(|c| {
+                        smooth_core::start_layout::add_folder(&mut c.bar.start_folders, &name);
+                    });
+                }
+                clear(self);
+                self.st.start_folder_adding = false;
+                self.set_field(Some(Field::Search));
+                self.dirty |= topic::VIEW;
+            }
+            Field::StartLayout => {
+                let path = text.trim().trim_matches('"').to_string();
+                if let Ok(raw) = std::fs::read_to_string(&path) {
+                    let apps: Vec<(&str, &str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.name.as_str(), a.target.as_str())).collect();
+                    if let Some(imported) = smooth_core::start_layout::import_json(&raw, &apps) {
+                        let fc = imported.folders.len();
+                        let pc = imported.pins.len();
+                        self.set(|c| {
+                            if !imported.folders.is_empty() {
+                                c.bar.start_folders = imported.folders;
+                            }
+                            if !imported.pins.is_empty() {
+                                c.bar.start_pins = Some(imported.pins);
+                            }
+                        });
+                        self.say(tr("Start layout imported"), &format!("{fc} · {pc}"));
+                        clear(self);
+                        self.set_field(None);
+                    } else {
+                        self.say(tr("That did not work"), &path);
+                    }
+                } else if !path.is_empty() {
+                    self.say(tr("There is no such file"), &path);
+                }
+            }
+            Field::GoogleClientId | Field::GoogleClientSecret => self.set_field(None),
         }
     }
     fn save_selected_clip_note(&mut self) {
@@ -639,6 +755,8 @@ impl App {
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
             }
+            Field::GoogleClientId => self.set(|c| c.feeds.google_client_id = t),
+            Field::GoogleClientSecret => self.set(|c| c.feeds.google_client_secret = t),
             Field::ClipNote => self.save_selected_clip_note(),
             Field::ClipCategory => {
                 self.st.clip_cat_adding = false;

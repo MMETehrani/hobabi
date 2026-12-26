@@ -68,6 +68,7 @@ pub enum Tick {
     Rescan,
     Weather,
     Calendars,
+    Google,
     Github,
     Limits,
     Agents,
@@ -245,6 +246,7 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.google_connected = os::google::is_connected();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track)),
@@ -324,7 +326,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Google, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -620,6 +622,12 @@ impl App {
                 if !urls.is_empty() {
                     jobs::calendars(&self.link, urls);
                     self.after(Tick::Calendars, 30 * 60_000);
+                }
+            }
+            Tick::Google => {
+                if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
+                    jobs::google_sync(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone());
+                    self.after(Tick::Google, 15 * 60_000);
                 }
             }
             Tick::Github => {
@@ -1005,6 +1013,22 @@ impl App {
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+            }
+            Msg::GoogleAuth(res) => match res {
+                Ok(()) => {
+                    st.google_connected = true;
+                    self.say("Google", tr("Connected"));
+                    self.later(Tick::Google, 0);
+                    self.dirty |= topic::VIEW | topic::AGENDA | topic::LISTS;
+                }
+                Err(e) => self.say(tr("That did not work"), &e),
+            },
+            Msg::GoogleSync(res) => {
+                if let Ok((events, tasks)) = res {
+                    st.google_events = events;
+                    st.google_tasks = tasks;
+                    self.dirty |= topic::AGENDA | topic::LISTS | topic::PILL;
+                }
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1518,6 +1542,8 @@ impl App {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.start_folder = None;
+                self.st.start_folder_adding = false;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
@@ -1557,7 +1583,13 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                    (Field::GoogleClientId, &c.feeds.google_client_id),
+                    (Field::GoogleClientSecret, &c.feeds.google_client_secret),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
