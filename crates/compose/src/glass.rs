@@ -385,6 +385,30 @@ impl Glass {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
     }
+    /// Morph the glass physically from `from` (e.g. a clicked folder tile) to `to` on a GPU spring
+    /// while smoothly blooming its inner content.
+    pub fn morph_in(&self, from: Shape, to: Shape, spring: Option<Spring>, content_fade: Duration) -> Result<()> {
+        self.move_to(from, None)?;
+        self.show()?;
+        self.move_to(to, spring)?;
+        if !content_fade.is_zero() {
+            fade(&self.content, Some(0.0), 1.0, content_fade, Duration::ZERO)?;
+            self.content.SetCenterPoint(Vector3 { X: to.rect.cx(), Y: to.rect.cy(), Z: 0.0 })?;
+            zoom(&self.content, Some(0.86), 1.0, content_fade.mul_f32(1.7))?;
+        }
+        Ok(())
+    }
+    /// Morph the glass back into `to` (the tile it came from) while fading smoothly out.
+    pub fn morph_out(&self, to: Shape, spring: Option<Spring>, time: Duration) -> Result<()> {
+        if time.is_zero() || !self.visible() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        self.move_to(to, spring)?;
+        fade(&self.content, None, 0.0, time.mul_f32(0.45), Duration::ZERO)?;
+        fade(&self.root, None, 0.0, time.mul_f32(0.75), time.mul_f32(0.25))
+    }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()

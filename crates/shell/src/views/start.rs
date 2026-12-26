@@ -19,8 +19,9 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
-const LIB_CARD_H: f32 = 190.0;
-const LIB_GAP: f32 = 10.0;
+const LIB_POD_SZ: f32 = 144.0;
+const LIB_POD_H: f32 = LIB_POD_SZ + 30.0;
+const LIB_GAP: f32 = 16.0;
 
 struct Metrics {
     tile_w: f32,
@@ -141,9 +142,9 @@ fn body_total(st: &State, body_w: f32) -> f32 {
     match &st.start_tab {
         StartTab::Library if st.cfg.search.library_tab => {
             let cats = grouped_categories(st);
-            let card_cols = (body_w / 176.0).floor().clamp(3.0, 4.0) as usize;
+            let card_cols = (body_w / 160.0).floor().clamp(3.0, 4.0) as usize;
             let rows = cats.len().div_ceil(card_cols).max(1);
-            rows as f32 * (LIB_CARD_H + LIB_GAP) + 8.0
+            rows as f32 * (LIB_POD_H + LIB_GAP) + 8.0
         }
         _ => {
             let pin_n = st.cfg.bar.start_folders.len() + pinned(st).len();
@@ -283,9 +284,9 @@ fn is_active_app(st: &State, id: &str) -> bool {
     st.tasks.iter().any(|t| t.id == id && t.windows.contains(&st.active))
 }
 
-/// Tile used inside bubbly floating FolderPop & CategoryPop windows.
+/// Tile used inside morphing FolderPop & CategoryPop windows.
 pub fn draw_popup_tile(ui: &mut Ui, r: Rect, id: &str, draggable: bool) {
-    let m = Metrics { tile_w: 92.0, tile_h: 102.0, icon: 40.0, folder_box: 48.0, mini: 18.0, font: 11.5 };
+    let m = Metrics { tile_w: 96.0, tile_h: 104.0, icon: 42.0, folder_box: 50.0, mini: 18.0, font: 11.5 };
     tile(ui, r, id, &m, draggable);
 }
 
@@ -297,109 +298,144 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
     if draggable {
         s.drag = Some(id.into());
     }
-    let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
+    let lifted = draggable && ui.st.dragging_start.as_deref() == Some(id);
     let icon_r = rect(q.cx() - m.icon / 2.0, q.y + 8.0, m.icon, m.icon);
-    ui.picture_rounded(&IconRef::App(key.into()), icon_r, (m.icon * 0.24).round());
-    if is_running(ui.st, id) {
-        let active = is_active_app(ui.st, id);
-        let w = if active { 12.0 } else { 5.0 };
-        let col = if active { ui.c.accent } else { ui.c.faint };
-        ui.p.fill(rect(q.cx() - w / 2.0, icon_r.bottom() + 4.0, w, 2.5), 1.25, col);
+    let rad = (m.icon * 0.24).round();
+    if lifted {
+        // Empty recessed ghost slot while the physical icon floats under the cursor.
+        ui.p.fill(icon_r, rad, ui.c.well);
+        ui.p.stroke(icon_r, rad, 1.0, ui.c.line);
+    } else {
+        let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
+        ui.picture_rounded(&IconRef::App(key.into()), icon_r, rad);
+        if is_running(ui.st, id) {
+            let active = is_active_app(ui.st, id);
+            let w = if active { 12.0 } else { 5.0 };
+            let col = if active { ui.c.accent } else { ui.c.faint };
+            ui.p.fill(rect(q.cx() - w / 2.0, icon_r.bottom() + 4.0, w, 2.5), 1.25, col);
+        }
     }
     let label_y = icon_r.bottom() + 10.0;
     let label_h = (q.bottom() - label_y - 2.0).max(32.0);
-    ui.p.text(&name, rect(q.x + 2.0, label_y, q.w - 4.0, label_h), smooth_compose::TextStyle { size: m.font, weight: 400, align: Align::Center, color: ui.c.text, wrap: true });
+    ui.p.text(
+        &name,
+        rect(q.x + 2.0, label_y, q.w - 4.0, label_h),
+        smooth_compose::TextStyle { size: m.font, weight: 400, align: Align::Center, color: if lifted { ui.c.faint } else { ui.c.text }, wrap: true },
+    );
 }
 
 fn folder_tile(ui: &mut Ui, r: Rect, idx: usize, name: &str, apps: &[String], m: &Metrics) {
     let c = ui.c;
     let q = r.inset(3.0, 3.0);
-    // Click pops open a centered bubbly glass folder popup; drag reorders folders; right-click renames/moves/deletes.
+    let drag_key = format!("folder:{idx}");
+    let lifted = ui.st.dragging_start.as_deref() == Some(drag_key.as_str());
+    let targeted = ui.st.drag_over_folder == Some(idx);
+    // Click morphs this folder squircle into the centered glass popup; drag reorders folders live.
     let s = ui.spot(q, name, 16.0, Act::Open(What::Menu(Menu::FolderPop(idx))));
     s.alt = Act::Open(What::Menu(Menu::StartFolder(idx)));
-    s.drag = Some(format!("folder:{idx}"));
+    s.drag = Some(drag_key);
     let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box);
-    ui.p.fill_gradient(box_r, 16.0, &[(0.0, c.accent.alpha(0.10)), (1.0, c.card)], false);
-    ui.p.stroke(box_r, 16.0, 1.0, c.line);
-    if apps.is_empty() {
-        ui.p.icon(g::FOLDER, box_r, m.icon * 0.5, c.dim);
+    if lifted {
+        ui.p.fill(box_r, 16.0, c.well);
+        ui.p.stroke(box_r, 16.0, 1.0, c.line);
     } else {
-        let gap = (m.folder_box - 2.0 * m.mini) / 3.0;
-        let mini_rad = (m.mini * 0.24).round();
-        for (i, id) in apps.iter().take(4).enumerate() {
-            let (col, row) = ((i % 2) as f32, (i / 2) as f32);
-            let ir = rect(box_r.x + gap + col * (m.mini + gap), box_r.y + gap + row * (m.mini + gap), m.mini, m.mini);
-            let key = ui.st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
-            ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
+        let visual_r = if targeted { box_r.inset(-3.0, -3.0) } else { box_r };
+        if targeted {
+            ui.p.fill(visual_r, 18.0, c.accent.alpha(0.24));
+            ui.p.stroke(visual_r, 18.0, 2.0, c.accent);
+        } else {
+            ui.p.fill_gradient(visual_r, 16.0, &[(0.0, c.accent.alpha(0.10)), (1.0, c.card)], false);
+            ui.p.stroke(visual_r, 16.0, 1.0, c.line);
+        }
+        if apps.is_empty() {
+            ui.p.icon(g::FOLDER, box_r, m.icon * 0.5, c.dim);
+        } else {
+            let gap = (m.folder_box - 2.0 * m.mini) / 3.0;
+            let mini_rad = (m.mini * 0.24).round();
+            for (i, id) in apps.iter().take(4).enumerate() {
+                let (col, row) = ((i % 2) as f32, (i / 2) as f32);
+                let ir = rect(box_r.x + gap + col * (m.mini + gap), box_r.y + gap + row * (m.mini + gap), m.mini, m.mini);
+                let key = ui.st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
+                ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
+            }
         }
     }
     let label_y = box_r.bottom() + 6.0;
     let label_h = (q.bottom() - label_y - 2.0).max(32.0);
-    ui.p.text(name, rect(q.x + 2.0, label_y, q.w - 4.0, label_h), smooth_compose::TextStyle { size: m.font, weight: 500, align: Align::Center, color: c.text, wrap: true });
+    ui.p.text(
+        name,
+        rect(q.x + 2.0, label_y, q.w - 4.0, label_h),
+        smooth_compose::TextStyle { size: m.font, weight: 500, align: Align::Center, color: if lifted { c.faint } else { c.text }, wrap: true },
+    );
 }
 
+/// Clean iOS / VisionOS style App Library glass pod:
+/// pure frosted squircle holding crisp rounded app icons directly (no nested boxy wells) + clean label underneath.
 fn library_card(ui: &mut Ui, r: Rect, cat: &str, apps: &[String]) {
     let (st, c) = (ui.st, ui.c);
-    ui.p.fill_gradient(r, 18.0, &[(0.0, c.accent.alpha(0.07)), (1.0, c.card)], false);
-    ui.p.stroke(r, 18.0, 1.0, c.line);
-    let mut a = r.inset(12.0, 10.0);
-
-    // Header: click pops open a bubbly floating glass popup of all apps in this category!
-    let mut head = a.cut_top(24.0);
     let label = category_label(cat);
-    let s = ui.spot(head.inset(-4.0, -2.0), &label, 8.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
-    s.alt = Act::Open(What::Menu(Menu::StartCategory(cat.to_string())));
-    ui.p.icon(category_glyph(cat), head.cut_left(16.0), 12.5, c.accent);
-    head.cut_left(6.0);
-    let cnt = apps.len().to_string();
-    let cw = (ui.p.measure(&cnt, 10.5, 600) + 12.0).max(22.0);
-    let cr = head.cut_right(cw).center(cw, 18.0);
-    ui.p.fill(cr, 9.0, c.track);
-    ui.center(&cnt, cr, 10.5, 600, c.dim);
-    head.cut_right(4.0);
-    ui.text(&label, head, 12.5, 600, c.text);
+    let pod_sz = r.w.min(LIB_POD_SZ);
+    let pod = rect(r.cx() - pod_sz / 2.0, r.y, pod_sz, pod_sz);
 
-    a.cut_top(8.0);
-    let row_h = (a.h - 8.0) / 2.0;
-    let rows_r = [a.cut_top(row_h), {
-        a.cut_top(8.0);
-        a.cut_top(row_h)
-    }];
-    let slots = [rows_r[0].columns(2, 8.0)[0], rows_r[0].columns(2, 8.0)[1], rows_r[1].columns(2, 8.0)[0], rows_r[1].columns(2, 8.0)[1]];
+    // Subtle smoked frosted glass squircle surface.
+    ui.p.fill_gradient(pod, 26.0, &[(0.0, c.raised), (1.0, c.card)], false);
+    ui.p.stroke(pod, 26.0, 1.0, c.line);
+
+    // Clicking the pod background or label below morphs the pod smoothly into the centered CategoryPop!
+    let bg_spot = ui.spot(pod, &label, 26.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
+    bg_spot.alt = Act::Open(What::Menu(Menu::StartCategory(cat.to_string())));
+
+    let inner = pod.inset(12.0, 12.0);
+    let gap = 10.0;
+    let cell_sz = (inner.w - gap) / 2.0;
+    let slots = [
+        rect(inner.x, inner.y, cell_sz, cell_sz),
+        rect(inner.x + cell_sz + gap, inner.y, cell_sz, cell_sz),
+        rect(inner.x, inner.y + cell_sz + gap, cell_sz, cell_sz),
+        rect(inner.x + cell_sz + gap, inner.y + cell_sz + gap, cell_sz, cell_sz),
+    ];
+
     let direct = if apps.len() > 4 { 3 } else { apps.len() };
     for (i, id) in apps.iter().take(direct).enumerate() {
         let cell = slots[i];
-        let well = cell.center(cell.w.min(cell.h).min(60.0), cell.w.min(cell.h).min(60.0));
-        ui.p.fill(well, 14.0, c.track);
+        let icon_sz = (cell_sz - 4.0).clamp(36.0, 52.0);
+        let icon_r = cell.center(icon_sz, icon_sz);
         let name = st.app_name(id);
-        let sp = ui.spot(well, &name, 14.0, Act::Launch(id.clone()));
+        let sp = ui.spot(cell, &name, 14.0, Act::Launch(id.clone()));
         sp.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
         sp.tip = Some(name);
         let key = st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
-        let sz = (well.w - 14.0).clamp(32.0, 44.0);
-        ui.picture_rounded(&IconRef::App(key.into()), well.center(sz, sz), (sz * 0.24).round());
+        ui.picture_rounded(&IconRef::App(key.into()), icon_r, (icon_sz * 0.24).round());
         if is_running(st, id) {
-            ui.p.fill(rect(well.cx() - 5.0, well.bottom() - 4.0, 10.0, 2.2), 1.1, if is_active_app(st, id) { c.accent } else { c.faint });
+            ui.p.fill(rect(cell.cx() - 4.0, cell.bottom() - 1.5, 8.0, 2.2), 1.1, if is_active_app(st, id) { c.accent } else { c.faint });
         }
     }
+
     if apps.len() > 4 {
         let cell = slots[3];
-        let box_sz = cell.w.min(cell.h).min(60.0);
-        let box_r = cell.center(box_sz, box_sz);
-        ui.p.fill(box_r, 15.0, c.track);
-        ui.p.stroke(box_r, 15.0, 1.0, c.line);
-        let sp = ui.spot(box_r, &label, 15.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
-        sp.tip = Some(format!("+{} {label}", apps.len() - 3));
-        let mini = ((box_sz - 14.0) / 2.0).max(16.0);
-        let gap = (box_sz - 2.0 * mini) / 3.0;
+        let mini_pod = cell.center(cell_sz - 2.0, cell_sz - 2.0);
+        ui.p.fill(mini_pod, 14.0, c.well);
+        ui.p.stroke(mini_pod, 14.0, 1.0, c.line);
+        let sp = ui.spot(mini_pod, &label, 14.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
+        sp.alt = Act::Open(What::Menu(Menu::StartCategory(cat.to_string())));
+        sp.tip = Some(format!("{label} ({})", apps.len()));
+        let pad = 5.0;
+        let mg = 4.0;
+        let mini = ((mini_pod.w - pad * 2.0 - mg) / 2.0).max(12.0);
         let mini_rad = (mini * 0.24).round();
         for (k, id) in apps.iter().skip(3).take(4).enumerate() {
             let (col, row) = ((k % 2) as f32, (k / 2) as f32);
-            let ir = rect(box_r.x + gap + col * (mini + gap), box_r.y + gap + row * (mini + gap), mini, mini);
+            let ir = rect(mini_pod.x + pad + col * (mini + mg), mini_pod.y + pad + row * (mini + mg), mini, mini);
             let key = st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
             ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
         }
     }
+
+    // Clean title below the pod (iOS App Library rhythm).
+    let label_r = rect(r.x, pod.bottom() + 6.0, r.w, 22.0);
+    let ls = ui.spot(label_r, &label, 8.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
+    ls.alt = Act::Open(What::Menu(Menu::StartCategory(cat.to_string())));
+    ui.center(&label, label_r, 12.5, 500, c.text);
 }
 
 pub fn body(ui: &mut Ui) {
@@ -414,9 +450,9 @@ pub fn body(ui: &mut Ui) {
             ui.empty(a, g::APPS, tr("Nothing found"), "");
             return;
         }
-        let card_cols = (a.w / 176.0).floor().clamp(3.0, 4.0) as usize;
+        let card_cols = (a.w / 160.0).floor().clamp(3.0, 4.0) as usize;
         for row in cats.chunks(card_cols) {
-            let row_r = a.cut_top(LIB_CARD_H);
+            let row_r = a.cut_top(LIB_POD_H);
             for ((cat, apps), cr) in row.iter().zip(row_r.columns(card_cols, LIB_GAP)) {
                 library_card(ui, cr, cat, apps);
             }

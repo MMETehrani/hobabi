@@ -493,6 +493,10 @@ pub struct State {
     pub start_folder_renaming: Option<usize>,
     /// Folder index currently shown in a `FolderPop` bubble (for context-menu "Remove from folder").
     pub popup_folder: Option<usize>,
+    /// Key of the app or folder (`"folder:idx"`) currently being dragged live in Start / FolderPop.
+    pub dragging_start: Option<String>,
+    /// Folder tile currently highlighted as a drop target while dragging an app.
+    pub drag_over_folder: Option<usize>,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -587,6 +591,8 @@ impl State {
             start_folder_adding: false,
             start_folder_renaming: None,
             popup_folder: None,
+            dragging_start: None,
+            drag_over_folder: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

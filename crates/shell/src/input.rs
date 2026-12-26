@@ -38,8 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
-    /// An app being dragged inside the Start menu (to reorder or drop into a folder).
-    StartApp(String),
+    /// An app or folder being dragged live inside Start or FolderPop, plus last X for tilt physics.
+    StartApp(String, f32),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -139,7 +139,11 @@ impl App {
                         let (slot, place) = (*slot, *place);
                         self.hide_tip();
                         self.feel(n, slot, place, None);
-                        self.grab = Grab::StartApp(key);
+                        self.st.dragging_start = Some(key.clone());
+                        self.st.drag_over_folder = None;
+                        self.dirty |= topic::VIEW;
+                        let _ = self.screens[n].hold_start_drag(self.motion, &self.st, &key, (x, y), 0.0);
+                        self.grab = Grab::StartApp(key, x);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
@@ -175,19 +179,9 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
-            Grab::StartApp(..) => {
-                // Highlight the folder tile or app tile under the pointer (in FolderPop or Start) as drop feedback.
-                let hit = self.screens[n].hit(&self.st, x, y);
-                let start_p = match hit {
-                    Some((Slot::Bar(Island::Pill), p)) => p,
-                    _ => None,
-                };
-                let menu_p = match hit {
-                    Some((Slot::Menu, p)) => p,
-                    _ => None,
-                };
-                let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Pill), |cx, s| s.page.hover(cx, start_p));
-                let _ = self.screens[n].with(&self.st, self.motion, Slot::Menu, |cx, s| s.page.hover(cx, menu_p));
+            Grab::StartApp(id, prev_x) => {
+                let (id, prev_x) = (id.clone(), *prev_x);
+                self.drag_start_app(n, &id, prev_x, x, y);
             }
             Grab::Island(i) => {
                 let i = *i;
@@ -489,7 +483,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
-            Grab::StartApp(id) => self.drop_start_app(n, &id, x, y),
+            Grab::StartApp(id, _) => self.drop_start_app(n, &id, x, y),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -518,7 +512,14 @@ impl App {
                     self.drop_app(n, &id);
                 }
             }
-            Grab::StartApp(..) => {}
+            Grab::StartApp(..) => {
+                for s in &mut self.screens {
+                    s.let_go(self.motion, false);
+                }
+                self.st.dragging_start = None;
+                self.st.drag_over_folder = None;
+                self.dirty |= topic::VIEW;
+            }
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -605,37 +606,88 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    fn drop_start_app(&mut self, n: usize, id: &str, x: f32, y: f32) {
+    /// Live physical drag of an app or folder inside Start / FolderPop:
+    /// floats the icon under the cursor with drop shadow & velocity tilt and reflows neighbors in real time.
+    fn drag_start_app(&mut self, n: usize, id: &str, prev_x: f32, x: f32, y: f32) {
+        let lean = ((x - prev_x) * 1.1).clamp(-14.0, 14.0);
+        let _ = self.screens[n].hold_start_drag(self.motion, &self.st, id, (x, y), lean);
+        if let Grab::StartApp(_, px) = &mut self.grab {
+            *px = x;
+        }
         let hit = self.screens[n].hit(&self.st, x, y);
-        // Dragging a folder tile onto another folder tile reorders folders.
+        let cur_folder = self.st.open_start_folder();
+        let mut over_folder = None;
+
+        // 1. Live folder-to-folder reordering in Start.
         if let Some(src_idx) = id.strip_prefix("folder:").and_then(|s| s.parse::<usize>().ok()) {
             if let Some((slot @ (Slot::Bar(Island::Pill) | Slot::Pop), Some(place))) = hit {
                 if let Some(Act::Open(What::Menu(Menu::FolderPop(dst_idx)))) = self.screens[n].spot(slot, place).map(|(s, _)| s.act.clone()) {
                     if src_idx != dst_idx {
+                        let new_key = format!("folder:{dst_idx}");
+                        self.grab = Grab::StartApp(new_key.clone(), x);
+                        self.st.dragging_start = Some(new_key);
                         self.set(move |c| {
                             smooth_core::start_layout::move_folder(&mut c.bar.start_folders, src_idx, dst_idx);
                         });
                     }
                 }
             }
+        } else {
+            // 2. Live app reordering inside FolderPop or Start, plus glowing drop-target highlight on folders.
+            match hit {
+                Some((Slot::Menu, Some(place))) => {
+                    if let (Some(fi), Some(Act::Launch(target))) = (cur_folder, self.screens[n].spot(Slot::Menu, place).map(|(s, _)| s.act.clone())) {
+                        if target != id {
+                            let id = id.to_string();
+                            self.set(move |c| {
+                                if let Some(f) = c.bar.start_folders.get_mut(fi) {
+                                    if let (Some(a), Some(b)) = (f.apps.iter().position(|x| x == &id), f.apps.iter().position(|x| x == &target)) {
+                                        move_item(&mut f.apps, a, b);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+                Some((slot @ (Slot::Bar(Island::Pill) | Slot::Pop), Some(place))) => match self.screens[n].spot(slot, place).map(|(s, _)| s.act.clone()) {
+                    Some(Act::Open(What::Menu(Menu::FolderPop(target)))) => {
+                        over_folder = Some(target);
+                    }
+                    Some(Act::Launch(target)) if cur_folder.is_none() && target != id => {
+                        let id = id.to_string();
+                        let base = self.st.pins().to_vec();
+                        self.set(move |c| {
+                            let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                            if let (Some(a), Some(b)) = (pins.iter().position(|x| x == &id), pins.iter().position(|x| x == &target)) {
+                                move_item(pins, a, b);
+                            }
+                        });
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        if self.st.drag_over_folder != over_folder {
+            self.st.drag_over_folder = over_folder;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    fn drop_start_app(&mut self, n: usize, id: &str, x: f32, y: f32) {
+        self.screens[n].let_go(self.motion, true);
+        self.st.dragging_start = None;
+        self.st.drag_over_folder = None;
+        self.dirty |= topic::VIEW;
+
+        let hit = self.screens[n].hit(&self.st, x, y);
+        // Folder reordering already happened live during drag.
+        if id.starts_with("folder:") {
             return;
         }
         let cur_folder = self.st.open_start_folder();
         match hit {
-            Some((Slot::Menu, Some(place))) => {
-                // Reorder apps inside an open FolderPop.
-                if let (Some(fi), Some(Act::Launch(target))) = (cur_folder, self.screens[n].spot(Slot::Menu, place).map(|(s, _)| s.act.clone())) {
-                    if target != id {
-                        let id = id.to_string();
-                        self.set(move |c| {
-                            if let Some(f) = c.bar.start_folders.get_mut(fi) {
-                                if let (Some(a), Some(b)) = (f.apps.iter().position(|x| x == &id), f.apps.iter().position(|x| x == &target)) {
-                                    move_item(&mut f.apps, a, b);
-                                }
-                            }
-                        });
-                    }
-                }
+            Some((Slot::Menu, _)) => {
+                // Reordering inside FolderPop already happened live during drag.
             }
             Some((slot @ (Slot::Bar(Island::Pill) | Slot::Pop), place)) => {
                 let act = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| s.act.clone());
@@ -650,21 +702,19 @@ impl App {
                         });
                     }
                     Some(Act::Launch(target)) if target != id => {
-                        let id = id.to_string();
-                        let base = self.st.pins().to_vec();
-                        self.set(move |c| {
-                            if let Some(from) = cur_folder {
+                        // Pulling an app out of FolderPop onto a pinned app slot in Start.
+                        if let Some(from) = cur_folder {
+                            let id = id.to_string();
+                            let base = self.st.pins().to_vec();
+                            self.set(move |c| {
                                 smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
-                            }
-                            let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
-                            if let Some(b) = pins.iter().position(|x| x == &target) {
-                                if let Some(a) = pins.iter().position(|x| x == &id) {
-                                    move_item(pins, a, b);
-                                } else {
-                                    pins.insert(b, id.clone());
+                                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                                if let Some(b) = pins.iter().position(|x| x == &target) {
+                                    pins.retain(|p| p != &id);
+                                    pins.insert(b.min(pins.len()), id.clone());
                                 }
-                            }
-                        });
+                            });
+                        }
                     }
                     _ => {
                         // Dropping an app from FolderPop anywhere outside the popup on Start pulls it out into Pinned.

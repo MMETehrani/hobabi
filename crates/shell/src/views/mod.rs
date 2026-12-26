@@ -185,7 +185,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
-        What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => 24.0,
+        What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => 26.0,
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,

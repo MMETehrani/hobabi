@@ -435,21 +435,35 @@ impl Overlay {
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
-                    let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    let mut s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
-                    let at = match &p.what {
-                        What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => (r.cx(), r.cy()),
-                        What::Menu(_) => (p.from.x, p.from.y),
-                        _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
-                        _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
-                    };
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let morph = matches!(p.what, What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_))) && p.from.w > 4.0 && p.from.h > 4.0;
+                    if morph {
+                        let is_cat = matches!(p.what, What::Menu(Menu::CategoryPop(_)));
+                        let from_r = if is_cat { p.from } else { p.from.center(52.0, 52.0) };
+                        let from_shape = smooth_compose::Shape { rect: px(from_r, self.scale), radius: (if is_cat { 24.0 } else { 16.0 }) * self.scale };
+                        let to_shape = smooth_compose::Shape { rect: px(r, self.scale), radius: views::radius(&p.what, r.h) * self.scale };
+                        s.morph_from = Some(from_shape);
+                        s.glass.morph_in(from_shape, to_shape, motion.panel(), motion.popover().mul_f32(0.85))?;
+                    } else {
+                        let at = match &p.what {
+                            What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => (r.cx(), r.cy()),
+                            What::Menu(_) => (p.from.x, p.from.y),
+                            _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
+                            _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
+                        };
+                        let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
+                        s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    if let Some(from_shape) = s.morph_from {
+                        s.glass.morph_out(from_shape, motion.panel(), motion.popover().mul_f32(1.1))?;
+                    } else {
+                        s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
@@ -823,6 +837,67 @@ impl Overlay {
         }
         let v = self.held.as_ref().unwrap();
         v.at((at.0 - self.m.x) as f32, (at.1 - self.m.y) as f32)?;
+        v.lean(lean, motion.swing())
+    }
+    /// Lift a Start app icon or folder squircle off the grid so it floats physically under the cursor while dragging.
+    pub fn hold_start_drag(&mut self, motion: Motion, st: &State, key: &str, at: (f32, f32), lean: f32) -> Result<()> {
+        let k = self.scale;
+        if self.held.is_none() {
+            let pal = st.pal;
+            let v = if let Some(idx) = key.strip_prefix("folder:").and_then(|s| s.parse::<usize>().ok()) {
+                let sz = 56.0;
+                let apps: Vec<Option<Rc<Bitmap>>> = st
+                    .cfg
+                    .bar
+                    .start_folders
+                    .get(idx)
+                    .map(|f| {
+                        f.apps
+                            .iter()
+                            .take(4)
+                            .map(|id| {
+                                let k = st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
+                                st.icon(k)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let (w, h) = ((sz * k).round(), (sz * k).round());
+                Held::new_custom(&self.gfx, (w, h), (w / 2.0, h / 2.0), k, motion.follow(), move |p| {
+                    let a = p.area();
+                    p.fill_gradient(a, 16.0, &[(0.0, pal.accent.alpha(0.22)), (1.0, pal.solid.alpha(0.92))], false);
+                    p.stroke(a, 16.0, 1.2, pal.rim);
+                    let mini = 20.0;
+                    let gap = (sz - 2.0 * mini) / 3.0;
+                    for (i, bmp) in apps.iter().take(4).enumerate() {
+                        let (col, row) = ((i % 2) as f32, (i / 2) as f32);
+                        let ir = rect(gap + col * (mini + gap), gap + row * (mini + gap), mini, mini);
+                        if let Some(b) = bmp {
+                            p.image(b, ir, 5.0, 1.0);
+                        }
+                    }
+                })?
+            } else {
+                let sz = 50.0;
+                let ik = st.cfg.bar.icons.get(key).map_or(key, |s| s.as_str());
+                let bmp = st.icon(ik);
+                let name = st.app_name(key);
+                let (w, h) = ((sz * k).round(), (sz * k).round());
+                Held::new_custom(&self.gfx, (w, h), (w / 2.0, h / 2.0), k, motion.follow(), move |p| {
+                    let a = p.area();
+                    if let Some(b) = &bmp {
+                        p.image(b, a, 12.0, 1.0);
+                        p.stroke(a, 12.0, 1.0, smooth_core::color::Color::WHITE.alpha(0.22));
+                    } else {
+                        crate::ui::letter(p, &pal, &name, a);
+                    }
+                })?
+            };
+            self.panels.Children()?.InsertAtTop(&v.root)?;
+            self.held = Some(v);
+        }
+        let v = self.held.as_ref().unwrap();
+        v.at((at.0 * k).round(), (at.1 * k).round())?;
         v.lean(lean, motion.swing())
     }
     /// The button is up. What was held goes into the program below, or is gone at once.

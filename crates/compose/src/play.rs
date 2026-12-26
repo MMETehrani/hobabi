@@ -127,13 +127,17 @@ pub struct Held {
 impl Held {
     /// `grip` is the place in the picture the pointer has it by.
     pub fn new(gfx: &Rc<Gfx>, b: &Bitmap, (w, h): (f32, f32), grip: (f32, f32), k: f32, spring: Option<Spring>) -> Result<Held> {
-        let body = afloat(gfx, w, h, k, |p| p.image(b, p.area(), 0.0, 1.0))?;
+        Self::new_custom(gfx, (w, h), grip, k, spring, |p| p.image(b, p.area(), 0.0, 1.0))
+    }
+    /// A custom-painted lifted visual (e.g., rounded app icon or frosted folder) that floats under the cursor.
+    pub fn new_custom(gfx: &Rc<Gfx>, (w, h): (f32, f32), grip: (f32, f32), k: f32, spring: Option<Spring>, draw: impl Fn(&mut Painter)) -> Result<Held> {
+        let body = afloat(gfx, w, h, k, draw)?;
         body.SetCenterPoint(Vector3 { X: grip.0, Y: grip.1, Z: 0.0 })?;
         body.SetOffset(Vector3 { X: -grip.0, Y: -grip.1, Z: 0.0 })?;
         // The place below it can still be made out.
-        body.SetOpacity(0.92)?;
+        body.SetOpacity(0.94)?;
         if spring.is_some() {
-            scale(&body, Some(1.18), 1.0, spring, Duration::ZERO)?;
+            scale(&body, Some(1.18), 1.06, spring, Duration::ZERO)?;
         }
         let root = gfx.compositor.CreateContainerVisual()?;
         root.Children()?.InsertAtTop(&body)?;
