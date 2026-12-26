@@ -93,7 +93,7 @@ Smooth Pro builds directly on top of [fursonek/smooth](https://github.com/furson
 ## Core Smooth Features (Inherited from Upstream)
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
+activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, a file dropped on one opens in that app, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
