@@ -16,6 +16,24 @@ Smooth Pro builds directly on top of [fursonek/smooth](https://github.com/furson
 - **Shared-element morphing popups:** folders and App Library pods morph smoothly into centered frosted glass popups, with layered right-click menus (`Pin/Unpin`, `Category`, `Remove from folder`) that stay open on top without dismissing the popup.
 - **Auto-categorized App Library (`Tab`):** iOS/VisionOS-style borderless glass pods with automatic app classification, per-app category overrides, hidden-category toggles, and configurable grid columns (`6–10`), popup columns (`3–6`), icon sizes, Most Used shelf, and JSON layout import.
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pro/start.png" alt="Minimal borderless Start menu with GPU spring tiles and Most Used shelf" width="100%">
+      <br><sub><b>Minimal Start Menu</b> — borderless pills, folders &amp; Most Used</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pro/start-library.png" alt="Auto-categorized App Library glass pods" width="100%">
+      <br><sub><b>App Library (Tab)</b> — auto-categorized frosted glass pods</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/pro/folder-pop.png" alt="Buttonless morphing folder popup with inline rename" width="52%">
+  <br><sub><b>Morphing Folder Popup</b> — click title to rename live, drag apps in or out</sub>
+</p>
+
 ### macOS-Grade Dock & Bar Islands
 - **True Apple cosine-bell Dock magnification** with zero-overlap horizontal push, synchronized dock & neighbor glass expansion, and a continuous magnification strength slider.
 - **Desktop expand mode:** optionally enlarges only the Apps dock when all windows are minimized.
@@ -28,15 +46,46 @@ Smooth Pro builds directly on top of [fursonek/smooth](https://github.com/furson
 - **Inline previews & quick actions:** attached notification images display immediately inside cards, every card has a clean top-aligned timestamp and one-click **Mark as read (`✓`)**, and clicking expands full text, larger media, `Open`, native toast action buttons, and `Copy`.
 - **Fast polling (`300ms`)** for snappy notification sync without busy-looping.
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pro/notifications.png" alt="Dedicated Notifications panel with inline images, timestamps, and Mark as read" width="100%">
+      <br><sub><b>Notifications Panel (Win+N)</b> — inline previews, Open/Copy &amp; one-click Mark as read</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pro/pill-event.png" alt="Smart Pill with Apple-style live mini calendar badge and event countdown" width="85%">
+      <br><sub><b>Smart Pill</b> — live calendar badge &amp; upcoming event countdown</sub>
+    </td>
+  </tr>
+</table>
+
 ### Jalali (Persian) & Dual Calendar + Google Calendar & Tasks
 - **Jalali, Dual (Jalali + Gregorian), and Gregorian** calendar modes selectable in *Settings → General*, with Persian month/weekday names and Saturday-first weeks while keeping internal dates and agenda intact.
 - **Google Calendar & Google Tasks (OAuth 2.0 + PKCE):** connect your own Desktop OAuth client (tokens encrypted locally with Windows DPAPI), view color-coded events in a spacious **Calendar tab** or hourly **Timeline view**, get **10-minute event reminders**, join meetings in one click, and manage Google Tasks with expandable cards and a collapsible *Completed* section.
 - **Smart Pill priority & Apple-style mini calendar badge:** shows ongoing events → next upcoming event with live countdown (`in 1h 12m`) → all-day events → greeting, paired with a crisp live day-number calendar badge.
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pro/calendar-dual.png" alt="Dual Jalali and Gregorian calendar with event details and Google Meet link" width="100%">
+      <br><sub><b>Dual Jalali / Gregorian Calendar</b> — color-coded events &amp; meeting join</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pro/todo.png" alt="Google Tasks and local To-do with expandable cards and Completed section" width="100%">
+      <br><sub><b>Google Tasks &amp; To-do</b> — expandable cards, due dates &amp; Completed fold</sub>
+    </td>
+  </tr>
+</table>
+
 ### Clipboard (`Win+V`), Network & System Extras
 - **Clipboard categories & notes:** create/manage custom categories, attach notes to any clip right inside `Win+V`, filter by category alongside `All / Pictures / Texts / Files` and pins, and search across text, categories, and notes (100% backward-compatible with `stash.json`).
 - **Compact Network widget:** displays live speed graph plus persistent **Today** and **Last 24h** total download/upload traffic.
 - **Power & AI limits:** adds **Hibernate** to the Power menu and **Antigravity CLI** quota tracking alongside T3 Code, Claude Code, and Codex.
+
+<p align="center">
+  <img src="docs/images/pro/clipboard.png" alt="Clipboard manager with custom categories, notes, and search" width="82%">
+  <br><sub><b>Clipboard (Win+V)</b> — custom categories, per-item notes &amp; instant search</sub>
+</p>
 
 ---
 
