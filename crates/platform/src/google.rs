@@ -151,14 +151,14 @@ pub fn sync(client_id: &str, client_secret: &str) -> Result<SyncData, String> {
 
     // Fetch calendar list so secondary calendars and each calendar's own color work seamlessly;
     // falls back cleanly to `primary` if the older token only had `calendar.events` scope.
-    let calendars = web::request("GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=12", &[("Authorization", &auth)], None)
+    let calendars = web::request("GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=25", &[("Authorization", &auth)], None)
         .ok()
         .map(|raw| google::parse_calendar_list(&raw))
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| vec![("primary".to_string(), None)]);
 
     let mut events = vec![];
-    for (cal_id, cal_color) in calendars.into_iter().take(6) {
+    for (cal_id, cal_color) in calendars.into_iter().take(15) {
         let cal_url = format!(
             "https://www.googleapis.com/calendar/v3/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin={}&timeMax={}",
             smooth_core::search::encode(&cal_id),

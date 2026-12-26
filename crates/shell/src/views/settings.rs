@@ -272,6 +272,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             if cfg.home.calendar {
+                l.toggle(tr("Show calendar as a tab"), tr("Keep calendar in its own spacious tab alongside To do"), cfg.home.calendar_tab, |c| c.home.calendar_tab ^= true);
                 l.toggle(tr("Timeline view"), tr("Show day events on an hourly timeline"), cfg.home.timeline, |c| c.home.timeline ^= true);
                 l.toggle(tr("Event reminders"), tr("Notify in the pill before and when calendar events start"), cfg.home.event_alerts, |c| c.home.event_alerts ^= true);
             }

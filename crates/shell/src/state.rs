@@ -95,6 +95,7 @@ impl Page {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
+    Calendar,
     Stash,
     Todo,
     Notes,
@@ -547,7 +548,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
-            tab: Tab::Stash,
+            tab: Tab::Calendar,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

@@ -1,25 +1,31 @@
-//! The pill's main panel: music, timer, things kept, the day.
+//! The pill's main panel: music, timer, tabs (Calendar, To do, Notifications, Stash).
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::color::Color;
 use smooth_core::config::Calendar;
-use smooth_core::date::{clock, countdown, minutes, persian_digits, Date, JalaliDate};
+use smooth_core::date::{clock, countdown, minutes, persian_digits, span, Date, JalaliDate};
 use smooth_core::google::GoogleTask;
 use smooth_core::i18n::{capital, jalali_long_date, jalali_month, jalali_month_title, jalali_weekday_short, long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-const W: f32 = 456.0;
+const W: f32 = 472.0;
 const PAD: f32 = 18.0;
-const LIST: f32 = 196.0;
-const TIMELINE_H: f32 = 160.0;
+const LIST_CLASSIC: f32 = 196.0;
+const TAB_BODY_H: f32 = 384.0;
+const TIMELINE_H: f32 = 224.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    if h.calendar && h.calendar_tab {
+        [(true, Tab::Calendar), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.stash, Tab::Stash)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    } else {
+        [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    }
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -44,28 +50,51 @@ fn weeks(st: &State) -> usize {
 fn is_selected_event(st: &State, item: &AgendaItem) -> bool {
     st.selected_event.as_ref().is_some_and(|(s, t)| *s == item.start && t == &item.title)
 }
-fn detail_height(item: &AgendaItem) -> f32 {
-    let mut h = 34.0;
+
+fn measure_event_detail(sh: &Shared, item: &AgendaItem, card_w: f32) -> f32 {
+    let inner_w = (card_w - 28.0).max(120.0);
+    let title_w = (inner_w - 42.0).max(80.0);
+    let title_h = sh.measure(&item.title, 14.5, 600, Some(title_w)).1.clamp(20.0, 62.0);
+    // Top padding (12) + title + gap (8) + chips row (24) + bottom padding (12) + actions row (30 + 10 gap).
+    let mut h = 12.0 + title_h + 8.0 + 24.0 + 10.0 + 30.0 + 12.0;
+    if !item.place.is_empty() {
+        let pw = (inner_w - 22.0).max(80.0);
+        let ph = sh.measure(&item.place, 12.5, 400, Some(pw)).1.clamp(18.0, 38.0);
+        h += 8.0 + ph;
+    }
     if !item.description.is_empty() {
-        h += 34.0;
+        let desc = item.description.replace('\n', " ");
+        let dw = (inner_w - 20.0).max(80.0);
+        let dh = sh.measure(&desc, 12.0, 400, Some(dw)).1.clamp(18.0, 96.0);
+        h += 8.0 + dh + 16.0;
     }
-    if !item.link.is_empty() {
-        h += 34.0;
-    }
-    h
+    h.ceil()
 }
-fn agenda_height(st: &State) -> f32 {
+
+fn calendar_body_height(st: &State, sh: &Shared, w: f32) -> f32 {
     let list = st.agenda(st.day);
-    let detail = list.iter().find(|e| is_selected_event(st, e)).map_or(0.0, |e| detail_height(e) + 6.0);
     if st.cfg.home.timeline {
-        let has_all_day = list.iter().any(|e| e.all_day);
-        return (if has_all_day { 30.0 } else { 0.0 }) + TIMELINE_H + detail;
-    }
-    let n = list.len();
-    if n == 0 {
-        40.0
+        let mut h = 0.0;
+        if let Some(sel) = list.iter().find(|e| is_selected_event(st, e)) {
+            h += measure_event_detail(sh, sel, w) + 10.0;
+        }
+        let all_day = list.iter().filter(|e| e.all_day).count();
+        if all_day > 0 {
+            h += all_day as f32 * 36.0 + 6.0;
+        }
+        h + TIMELINE_H + 4.0
+    } else if list.is_empty() {
+        110.0
     } else {
-        n.min(4) as f32 * 40.0 + detail
+        let mut h = 0.0;
+        for item in &list {
+            let row_h = if !item.place.is_empty() { 50.0 } else { 44.0 };
+            h += row_h;
+            if is_selected_event(st, item) {
+                h += 4.0 + measure_event_detail(sh, item, w) + 6.0;
+            }
+        }
+        h + 4.0
     }
 }
 
@@ -99,8 +128,9 @@ fn task_row_height(notes: &str) -> f32 {
         48.0
     }
 }
-fn body_height(st: &State, on: Tab) -> f32 {
+fn body_height(st: &State, sh: &Shared, on: Tab, w: f32) -> f32 {
     match on {
+        Tab::Calendar => calendar_body_height(st, sh, w),
         Tab::Stash => st.stash.items.len() as f32 * 46.0 + 34.0,
         Tab::Todo => {
             let g: f32 = visible_google_tasks(st).iter().map(|(_, t)| task_row_height(&t.notes)).sum();
@@ -111,8 +141,15 @@ fn body_height(st: &State, on: Tab) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+fn classic_calendar_height(st: &State, sh: &Shared, w: f32) -> f32 {
+    let grid = 34.0 + 22.0 + weeks(st) as f32 * 38.0 + 8.0;
+    let agenda = calendar_body_height(st, sh, w).clamp(60.0, 260.0);
+    grid + agenda + 8.0 + 40.0
+}
+
+pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
+    let inner_w = W - 2.0 * PAD;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
         y += 116.0 + 10.0;
@@ -120,11 +157,34 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.timer {
         y += 52.0 + 10.0;
     }
-    if tab(st).is_some() {
-        y += 36.0 + 10.0 + LIST + 10.0;
-    }
-    if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+    if let Some(on) = tab(st) {
+        y += 36.0 + 10.0;
+        if h.calendar && h.calendar_tab {
+            match on {
+                Tab::Calendar => {
+                    let grid = 34.0 + 22.0 + weeks(st) as f32 * 38.0 + 8.0;
+                    let content = calendar_body_height(st, sh, inner_w);
+                    let max_body = (ctx.h - 24.0 - y - grid - 48.0 - PAD).max(170.0);
+                    let body_h = content.clamp(180.0, max_body.min(390.0));
+                    y += grid + body_h + 8.0 + 40.0 + PAD;
+                }
+                _ => {
+                    let max_h = (ctx.h - 24.0 - y - PAD).max(240.0);
+                    y += TAB_BODY_H.min(max_h) + PAD;
+                }
+            }
+        } else {
+            y += LIST_CLASSIC + 10.0;
+            if h.calendar {
+                y += classic_calendar_height(st, sh, inner_w) + PAD - 4.0;
+            } else {
+                y += PAD;
+            }
+        }
+    } else if h.calendar {
+        y += classic_calendar_height(st, sh, inner_w) + PAD - 4.0;
+    } else {
+        y += PAD;
     }
     (W, y.min(ctx.h - 24.0))
 }
@@ -160,11 +220,15 @@ pub fn draw(ui: &mut Ui) {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
+
+    let cal_in_tab = h.calendar && h.calendar_tab;
     if let Some(on) = tab(st) {
+        let today_events = st.agenda(st.today()).len();
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
                 let (name, n) = match t {
+                    Tab::Calendar => (tr("Calendar"), today_events),
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count() + st.google_tasks.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
@@ -174,40 +238,72 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
-        a.cut_top(10.0);
-        if on == Tab::Todo {
-            if todo_has_bar(st) {
-                todo_bar(ui, list.cut_top(26.0));
-                list.cut_top(6.0);
-            }
-            ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
-            list.cut_bottom(6.0);
-        }
-        let rows = rows(st, on);
-        if rows == 0 {
+
+        if cal_in_tab {
             match on {
-                Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
-                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
-                Tab::Notes if st.notes_denied => {
-                    ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
-                    let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
-                    ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
+                Tab::Calendar => {
+                    draw_calendar_chrome(ui, &mut a);
+                    let add_r = a.cut_bottom(40.0);
+                    a.cut_bottom(8.0);
+                    let total = calendar_body_height(st, ui.p.shared(), a.w);
+                    ui.out.body = Some((a, total));
+                    let hint = if st.day == st.today() { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
+                    ui.field(add_r, Field::Agenda, hint, Some(g::ADD), 13.0);
                 }
-                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                _ => draw_tab_list(ui, on, a),
             }
-        } else {
-            ui.out.body = Some((list, body_height(st, on)));
+            return;
         }
+
+        let list = a.cut_top(LIST_CLASSIC);
+        a.cut_top(10.0);
+        draw_tab_list(ui, on, list);
     }
     if h.calendar {
-        calendar(ui, a);
+        draw_calendar_chrome(ui, &mut a);
+        let add_r = a.cut_bottom(40.0);
+        a.cut_bottom(8.0);
+        let list = st.agenda(st.day);
+        if st.cfg.home.timeline {
+            draw_timeline_body(ui, &mut a, &list, true);
+        } else {
+            draw_agenda_list_body(ui, &mut a, &list, true);
+        }
+        let hint = if st.day == st.today() { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
+        ui.field(add_r, Field::Agenda, hint, Some(g::ADD), 13.0);
+    }
+}
+
+fn draw_tab_list(ui: &mut Ui, on: Tab, mut list: Rect) {
+    let st = ui.st;
+    if on == Tab::Todo {
+        if todo_has_bar(st) {
+            todo_bar(ui, list.cut_top(26.0));
+            list.cut_top(6.0);
+        }
+        ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
+        list.cut_bottom(6.0);
+    }
+    let rows = rows(st, on);
+    if rows == 0 {
+        match on {
+            Tab::Calendar => {}
+            Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
+            Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
+            Tab::Notes if st.notes_denied => {
+                ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
+                let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
+                ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
+            }
+            Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+        }
+    } else {
+        ui.out.body = Some((list, body_height(st, ui.p.shared(), on, list.w)));
     }
 }
 
 fn todo_bar(ui: &mut Ui, mut r: Rect) {
     let (st, c) = (ui.st, ui.c);
-    // Right controls: Sync icon + Done filter pill.
     if st.google_connected {
         let b = r.cut_right(26.0).center(24.0, 24.0);
         ui.icon_button(b, g::RESTART, tr("Sync now"), Act::GoogleSync).tip = Some(tr("Sync now").into());
@@ -225,7 +321,6 @@ fn todo_bar(ui: &mut Ui, mut r: Rect) {
     ui.spot(dr, &done_lbl, 9.0, Act::TodoToggleDoneFilter).role = Role::Toggle(st.todo_show_done);
     r.cut_right(6.0);
 
-    // Left controls: Google Task list chips.
     let mut chips: Vec<(String, Option<String>)> = vec![];
     if st.google_lists.len() > 1 {
         chips.push((tr("All").into(), None));
@@ -339,6 +434,7 @@ fn timer(ui: &mut Ui, r: Rect) {
 
 fn rows(st: &State, t: Tab) -> usize {
     match t {
+        Tab::Calendar => st.agenda(st.day).len(),
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => visible_google_tasks(st).len() + st.todos.iter().filter(|t| st.todo_show_done || !todo_has_bar(st) || !t.done).count(),
         Tab::Notes => st.notes.len(),
@@ -375,6 +471,14 @@ pub fn body(ui: &mut Ui) {
     let Some(t) = tab(st) else { return };
     let mut a = ui.p.area();
     match t {
+        Tab::Calendar => {
+            let list = st.agenda(st.day);
+            if st.cfg.home.timeline {
+                draw_timeline_body(ui, &mut a, &list, false);
+            } else {
+                draw_agenda_list_body(ui, &mut a, &list, false);
+            }
+        }
         Tab::Stash => {
             let h = 46.0;
             for i in &st.stash.items {
@@ -488,7 +592,7 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
-fn calendar(ui: &mut Ui, mut a: Rect) {
+fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
     let jalali = st.cfg.general.calendar == Calendar::Jalali;
     let monday = st.cfg.general.week_starts_monday;
@@ -540,15 +644,15 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         ui.center(name, r, 11.5, 400, c.faint);
     }
     for week in 0..weeks(st) {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+        for (i, r) in a.cut_top(38.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
             let dj = jalali.then(|| d.to_jalali());
             let on = d == st.day;
-            let q = r.center(36.0, 36.0);
+            let q = r.center(35.0, 35.0);
             if on {
-                ui.p.fill(q, 12.0, c.accent);
+                ui.p.fill(q, 11.0, c.accent);
             } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
+                ui.p.stroke(q, 11.0, 1.5, c.accent);
             }
             let outside = if let Some(dj) = dj { st.month && dj.m != jday.m } else { st.month && d.m != st.day.m };
             let col = if on {
@@ -559,117 +663,137 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
                 c.text
             };
             let day_num = if let Some(dj) = dj { persian_digits(&dj.d.to_string()) } else { d.d.to_string() };
-            ui.center(&day_num, rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+            ui.center(&day_num, rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.0, 600, col);
             let day_events = st.agenda(d);
             let n = day_events.len().min(3);
             for (k, ev) in day_events.iter().take(n).enumerate() {
                 let dot_col = if on { c.on_accent } else { ev.color.unwrap_or(c.accent) };
-                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.8, dot_col);
+                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, q.bottom() - 6.0, 1.8, dot_col);
             }
             let spot_label = if jalali { jalali_long_date(d) } else { long_date(d) };
-            ui.spot(q, &spot_label, 12.0, Act::Day(d)).role = Role::Radio(on);
+            ui.spot(q, &spot_label, 11.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
     a.cut_top(8.0);
-    let add_r = a.cut_bottom(40.0);
-    a.cut_bottom(8.0);
-    let list = st.agenda(st.day);
-    if st.cfg.home.timeline {
-        draw_timeline(ui, &mut a, &list);
-    } else {
-        draw_agenda_list(ui, &mut a, &list);
-    }
-    let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
-    ui.field(add_r, Field::Agenda, hint, Some(g::ADD), 13.0);
 }
 
-fn draw_agenda_list(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem]) {
+fn draw_agenda_list_body(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem], clamp: bool) {
     let (st, c) = (ui.st, ui.c);
     let today = st.today();
     if list.is_empty() {
-        ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
+        ui.empty(rect(a.x, a.y, a.w, a.h.min(110.0)), g::CALENDAR, tr("Nothing planned"), "");
         return;
     }
-    for (i, item) in list.iter().take(4).enumerate() {
-        if a.h < 38.0 {
+    for item in list {
+        let row_h = if !item.place.is_empty() { 50.0 } else { 44.0 };
+        if clamp && a.h < row_h {
             break;
         }
-        let mut r = a.cut_top(40.0).inset(0.0, 2.0);
+        let mut r = a.cut_top(row_h).inset(0.0, 2.5);
         let past = if item.all_day { st.day < today } else { item.end.max(item.start) < st.now };
         let ongoing = !item.all_day && item.start <= st.now && item.end.max(item.start + 60) > st.now;
         let selected = is_selected_event(st, item);
         let ev_col = item.color.unwrap_or(c.accent);
-        ui.p.fill(r, 11.0, if ongoing { ev_col.alpha(0.15) } else { c.card });
+        ui.p.fill(r, 12.0, if ongoing { ev_col.alpha(0.15) } else { c.card });
         if selected {
-            ui.p.stroke(r, 11.0, 1.2, ev_col);
+            ui.p.stroke(r, 12.0, 1.2, ev_col.alpha(0.8));
         }
-        ui.spot(r, &item.title, 11.0, Act::EventSelect(Some((item.start, item.title.clone()))));
-        ui.p.fill(rect(r.x + 7.0, r.y + 7.0, 3.5, r.h - 14.0), 1.7, if past { c.faint } else { ev_col });
+        ui.spot(r, &item.title, 12.0, Act::EventSelect(Some((item.start, item.title.clone()))));
+        ui.p.fill(rect(r.x + 7.0, r.y + 7.0, 3.8, r.h - 14.0), 1.9, if past { c.faint } else { ev_col });
         r.cut_left(18.0);
-        let when = if item.all_day { tr("All day").to_string() } else { clock(minutes(item.start), st.h24()) };
-        ui.text(&when, r.cut_left(62.0), 12.5, 600, if ongoing { ev_col } else { c.dim });
+
+        let time_col = r.cut_left(68.0);
+        if item.all_day {
+            let b = time_col.center(58.0, 20.0);
+            ui.p.fill(b, 7.0, ev_col.alpha(0.18));
+            ui.center(tr("All day"), b, 10.5, 600, if past { c.dim } else { ev_col });
+        } else if item.end > item.start {
+            ui.text(&clock(minutes(item.start), st.h24()), rect(time_col.x, time_col.y + 5.0, time_col.w, 16.0), 12.0, 600, if ongoing { ev_col } else { c.text });
+            ui.text(&clock(minutes(item.end), st.h24()), rect(time_col.x, time_col.y + 21.0, time_col.w, 15.0), 10.5, 400, c.faint);
+        } else {
+            ui.text(&clock(minutes(item.start), st.h24()), time_col, 12.0, 600, if ongoing { ev_col } else { c.dim });
+        }
+        r.cut_left(4.0);
+
         if let Some(k) = item.own {
-            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(k));
+            ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(k));
         }
         if ongoing {
-            let nw = ui.p.measure(tr("Now"), 11.0, 600) + 12.0;
+            let nw = ui.p.measure(tr("Now"), 10.5, 600) + 12.0;
             let nb = r.cut_right(nw).center(nw, 19.0);
-            ui.p.fill(nb, 7.0, ev_col.alpha(0.22));
-            ui.center(tr("Now"), nb, 11.0, 600, ev_col);
+            ui.p.fill(nb, 7.0, ev_col);
+            ui.center(tr("Now"), nb, 10.5, 600, c.on_accent);
             r.cut_right(6.0);
+        } else if !item.link.is_empty() {
+            let meet = is_meeting_link(&item.link);
+            ui.p.icon(if meet { g::CAMERA } else { g::GLOBE }, r.cut_right(22.0), 12.0, ev_col.alpha(0.85));
+            r.cut_right(4.0);
         }
-        if i == 3 && list.len() > 4 {
-            ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
+        r.cut_right(6.0);
+        if item.place.is_empty() {
+            ui.text(&item.title, r, 13.0, if ongoing { 600 } else { 500 }, if past { c.dim } else { c.text });
+        } else {
+            ui.text(&item.title, rect(r.x, r.y + 5.0, r.w, 19.0), 13.0, if ongoing { 600 } else { 500 }, if past { c.dim } else { c.text });
+            ui.text(&item.place, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.faint);
         }
-        let w = ui.p.measure(&item.title, 13.0, 500).min(r.w);
-        ui.text(&item.title, r, 13.0, if ongoing { 600 } else { 400 }, if past { c.dim } else { c.text });
-        if !item.place.is_empty() && r.w - w > 60.0 {
-            ui.text(&item.place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
-        }
+
         if selected {
-            a.cut_top(4.0);
-            let h = detail_height(item).min(a.h);
-            if h >= 32.0 {
-                draw_event_detail(ui, a.cut_top(h), item);
-                a.cut_top(2.0);
+            let dh = measure_event_detail(ui.p.shared(), item, ui.p.area().w);
+            if !clamp || a.h >= dh + 4.0 {
+                a.cut_top(4.0);
+                draw_event_detail(ui, a.cut_top(dh), item);
+                a.cut_top(6.0);
             }
         }
     }
 }
 
-fn draw_timeline(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem]) {
+fn draw_timeline_body(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem], clamp: bool) {
     let (st, c) = (ui.st, ui.c);
     let today = st.today();
     let all_day: Vec<&AgendaItem> = list.iter().filter(|e| e.all_day).collect();
     let timed: Vec<&AgendaItem> = list.iter().filter(|e| !e.all_day).collect();
+    let sel_ev = list.iter().find(|e| is_selected_event(st, e));
 
-    if !all_day.is_empty() {
-        let mut strip = a.cut_top(26.0);
-        a.cut_top(4.0);
-        for item in all_day.iter().take(4) {
-            let col = item.color.unwrap_or(c.accent);
-            let w = (ui.p.measure(&item.title, 11.5, 600) + 18.0).clamp(56.0, 140.0).min(strip.w);
-            if w < 36.0 {
-                break;
-            }
-            let chip = strip.cut_left(w).inset(0.0, 1.0);
-            let sel = is_selected_event(st, item);
-            ui.p.fill(chip, 8.0, col.alpha(if sel { 0.32 } else { 0.2 }));
-            if sel {
-                ui.p.stroke(chip, 8.0, 1.0, col);
-            }
-            ui.center(&item.title, chip.inset(6.0, 0.0), 11.5, 600, c.text);
-            ui.spot(chip, &item.title, 8.0, Act::EventSelect(Some((item.start, item.title.clone()))));
-            strip.cut_left(6.0);
+    // Show selected event's full detail card right at the top so clicking any block opens it immediately in view.
+    if let Some(sel) = sel_ev {
+        let dh = measure_event_detail(ui.p.shared(), sel, a.w);
+        if !clamp || a.h >= dh + 96.0 {
+            draw_event_detail(ui, a.cut_top(dh), sel);
+            a.cut_top(10.0);
         }
     }
 
-    let sel_ev = list.iter().find(|e| is_selected_event(st, e));
-    let sel_h = sel_ev.map_or(0.0, |e| detail_height(e) + 6.0);
-    let tl_h = (a.h - sel_h).clamp(96.0, TIMELINE_H);
+    // Show ALL all-day events as full-width colored rows (zero limit, zero 140px truncation).
+    if !all_day.is_empty() {
+        for item in &all_day {
+            if clamp && a.h < 120.0 {
+                break;
+            }
+            let col = item.color.unwrap_or(c.accent);
+            let sel = is_selected_event(st, item);
+            let mut r = a.cut_top(34.0).inset(0.0, 2.0);
+            ui.p.fill(r, 10.0, col.alpha(if sel { 0.28 } else { 0.16 }));
+            ui.p.fill(rect(r.x + 5.0, r.y + 5.0, 3.5, r.h - 10.0), 1.7, col);
+            if sel {
+                ui.p.stroke(r, 10.0, 1.2, col);
+            }
+            ui.spot(r, &item.title, 10.0, Act::EventSelect(Some((item.start, item.title.clone()))));
+            r.cut_left(15.0);
+            let tag_w = ui.p.measure(tr("All day"), 10.5, 600) + 14.0;
+            let tag = r.cut_right(tag_w).center(tag_w - 4.0, 18.0);
+            ui.p.fill(tag, 6.0, col.alpha(0.22));
+            ui.center(tr("All day"), tag, 10.5, 600, col);
+            r.cut_right(6.0);
+            ui.text(&item.title, r, 12.5, 600, c.text);
+        }
+        a.cut_top(6.0);
+    }
+
+    let tl_h = if clamp { a.h.clamp(110.0, TIMELINE_H) } else { TIMELINE_H };
     let box_r = a.cut_top(tl_h);
-    ui.p.fill(box_r, 12.0, c.card);
-    let inner = box_r.inset(8.0, 8.0);
+    ui.p.fill(box_r, 14.0, c.card);
+    let inner = box_r.inset(10.0, 10.0);
     let (mut start_h, mut end_h) = if timed.is_empty() {
         (8i64, 21i64)
     } else {
@@ -698,23 +822,22 @@ fn draw_timeline(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem]) {
     let min_span = ((end_h - start_h).max(4) * 60) as f32;
     let y_of = |m: f32| inner.y + ((m - min_from) / min_span).clamp(0.0, 1.0) * inner.h;
 
-    // Hour guide lines (up to 5 evenly spaced marks).
     let step_h = ((end_h - start_h) as f32 / 4.0).ceil().max(1.0) as i64;
-    let track_x = inner.x + 48.0;
-    let track_w = (inner.w - 50.0).max(40.0);
+    let track_x = inner.x + 54.0;
+    let track_w = (inner.w - 56.0).max(40.0);
     let mut h = start_h;
     while h <= end_h {
         let y = y_of((h * 60) as f32);
         ui.p.fill(rect(track_x, y, track_w, 1.0), 0.0, c.line);
         let lbl = clock((h % 24) * 60, st.h24());
-        ui.text(&lbl, rect(inner.x, y - 7.0, 44.0, 14.0), 10.5, 400, c.faint);
+        ui.text(&lbl, rect(inner.x, y - 7.0, 50.0, 14.0), 10.5, 400, c.faint);
         h += step_h;
     }
 
     if timed.is_empty() {
         ui.center(tr("Nothing planned"), rect(track_x, inner.y, track_w, inner.h), 12.5, 400, c.dim);
     } else {
-        // Greedy lane assignment in visual pixel space so minimum-height event blocks never overlap.
+        // Visual-pixel greedy lane assignment so blocks never overlap vertically.
         let mut lane_bottoms: Vec<f32> = vec![];
         let mut assigned: Vec<(usize, &AgendaItem, i64, f32, f32)> = vec![];
         for e in &timed {
@@ -722,8 +845,8 @@ fn draw_timeline(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem]) {
             let em = if e.end > e.start { minutes(e.end).max(sm + 25) } else { sm + 45 };
             let y0 = y_of(sm as f32) + 1.0;
             let y1 = y_of(em as f32) - 1.0;
-            let bh = (y1 - y0).max(20.0).min((inner.bottom() - y0).max(16.0));
-            let lane = lane_bottoms.iter().position(|&bot| bot + 2.0 <= y0).unwrap_or_else(|| {
+            let bh = (y1 - y0).max(24.0).min((inner.bottom() - y0).max(18.0));
+            let lane = lane_bottoms.iter().position(|&bot| bot + 3.0 <= y0).unwrap_or_else(|| {
                 lane_bottoms.push(0.0);
                 lane_bottoms.len() - 1
             });
@@ -731,49 +854,69 @@ fn draw_timeline(ui: &mut Ui, a: &mut Rect, list: &[AgendaItem]) {
             assigned.push((lane, e, sm, y0, bh));
         }
         let lanes = lane_bottoms.len().max(1) as f32;
-        let col_w = (track_w - (lanes - 1.0) * 4.0) / lanes;
+        let col_w = (track_w - (lanes - 1.0) * 5.0) / lanes;
         for (lane, e, sm, y0, bh) in assigned {
-            let r = rect(track_x + lane as f32 * (col_w + 4.0), y0, col_w, bh);
+            let r = rect(track_x + lane as f32 * (col_w + 5.0), y0, col_w, bh);
             let col = e.color.unwrap_or(c.accent);
             let sel = is_selected_event(st, e);
-            ui.p.fill(r, 7.0, col.alpha(if sel { 0.34 } else { 0.22 }));
-            ui.p.fill(rect(r.x + 2.0, r.y + 3.0, 3.0, (r.h - 6.0).max(4.0)), 1.5, col);
+            ui.p.fill(r, 8.0, col.alpha(if sel { 0.34 } else { 0.20 }));
+            ui.p.fill(rect(r.x + 3.0, r.y + 3.0, 3.2, (r.h - 6.0).max(4.0)), 1.6, col);
             if sel {
-                ui.p.stroke(r, 7.0, 1.2, col);
+                ui.p.stroke(r, 8.0, 1.3, col);
             }
-            ui.spot(r, &e.title, 7.0, Act::EventSelect(Some((e.start, e.title.clone()))));
-            let label = if r.w > 130.0 { format!("{}  {}", clock(sm, st.h24()), e.title) } else { e.title.clone() };
-            ui.text(&label, rect(r.x + 9.0, r.y + 2.0, (r.w - 12.0).max(10.0), (r.h - 4.0).min(18.0)), 11.5, 600, c.text);
+            ui.spot(r, &e.title, 8.0, Act::EventSelect(Some((e.start, e.title.clone()))));
+            let mut tx = rect(r.x + 10.0, r.y + 2.0, (r.w - 14.0).max(10.0), (r.h - 4.0).max(16.0));
+            // Separate time column from title so RTL Persian titles and LTR times never scramble.
+            if tx.w > 145.0 {
+                let ts = clock(sm, st.h24());
+                let tw = (ui.p.measure(&ts, 11.0, 600) + 8.0).min(64.0);
+                ui.text(&ts, rect(tx.x, tx.y, tw, tx.h.min(18.0)), 11.0, 600, col);
+                tx.cut_left(tw + 2.0);
+            }
+            ui.text(&e.title, rect(tx.x, tx.y, tx.w, tx.h.min(18.0)), 12.0, 600, c.text);
+            if r.h >= 38.0 && !e.place.is_empty() {
+                ui.text(&e.place, rect(r.x + 10.0, r.y + 20.0, (r.w - 14.0).max(10.0), 15.0), 10.5, 400, c.dim);
+            }
         }
     }
 
-    // Current time line when viewing today.
     if st.day == today {
         let cur_m = minutes(st.now) as f32;
         if cur_m >= min_from && cur_m <= min_from + min_span {
             let y = y_of(cur_m);
-            ui.p.fill(rect(track_x, y - 0.75, track_w, 1.5), 0.75, c.bad);
-            ui.p.circle(track_x, y, 3.5, c.bad);
+            ui.p.fill(rect(track_x, y - 0.85, track_w, 1.7), 0.85, c.bad);
+            ui.p.circle(track_x, y, 3.8, c.bad);
         }
     }
+}
 
-    if let Some(sel) = sel_ev {
-        a.cut_top(6.0);
-        let h = detail_height(sel).min(a.h);
-        if h >= 32.0 {
-            draw_event_detail(ui, a.cut_top(h), sel);
-        }
-    }
+fn is_meeting_link(link: &str) -> bool {
+    link.contains("meet.google.com") || link.contains("zoom.us") || link.contains("teams.microsoft.com")
 }
 
 fn draw_event_detail(ui: &mut Ui, r: Rect, item: &AgendaItem) {
     let (st, c) = (ui.st, ui.c);
     let ev_col = item.color.unwrap_or(c.accent);
-    ui.p.fill(r, 12.0, ev_col.alpha(0.11));
-    ui.p.stroke(r, 12.0, 1.0, ev_col.alpha(0.45));
-    let mut a = r.inset(12.0, 6.0);
-    let mut top = a.cut_top(20.0);
-    ui.icon_button(top.cut_right(22.0).center(20.0, 20.0), g::CLOSE, tr("Close"), Act::EventSelect(None));
+    let ongoing = !item.all_day && item.start <= st.now && item.end.max(item.start + 60) > st.now;
+    ui.p.fill_gradient(r, 15.0, &[(0.0, ev_col.alpha(0.18)), (1.0, c.card)], false);
+    ui.p.stroke(r, 15.0, 1.0, ev_col.alpha(0.45));
+
+    let mut a = r.inset(14.0, 12.0);
+    // Header: colored accent bar + full wrapped title + circular close button.
+    let title_w = (a.w - 42.0).max(80.0);
+    let title_h = ui.p.shared().measure(&item.title, 14.5, 600, Some(title_w)).1.clamp(20.0, 62.0);
+    let mut head = a.cut_top(title_h);
+    let close_r = rect(head.right() - 26.0, head.y - 2.0, 26.0, 26.0);
+    ui.p.fill(close_r, 13.0, c.track);
+    ui.icon_button(close_r, g::CLOSE, tr("Close"), Act::EventSelect(None));
+    head.cut_right(32.0);
+    ui.p.fill(rect(head.x, head.y + 2.0, 4.0, (title_h - 4.0).max(14.0)), 2.0, ev_col);
+    head.cut_left(10.0);
+    ui.p.text(&item.title, head, smooth_compose::TextStyle { size: 14.5, weight: 600, align: Align::Left, color: c.text, wrap: true });
+
+    // Metadata pills row: Time + Duration + Ongoing badge.
+    a.cut_top(8.0);
+    let mut chips = a.cut_top(24.0);
     let when = if item.all_day {
         tr("All day").to_string()
     } else if item.end > item.start {
@@ -781,22 +924,72 @@ fn draw_event_detail(ui: &mut Ui, r: Rect, item: &AgendaItem) {
     } else {
         clock(minutes(item.start), st.h24())
     };
-    let head = if item.place.is_empty() { when } else { format!("{when}  ·  {}", item.place) };
-    ui.p.icon(g::CLOCK, top.cut_left(16.0), 12.0, ev_col);
-    top.cut_left(6.0);
-    ui.text(&head, top, 12.0, 600, c.text);
+    let tw = (ui.p.measure(&when, 11.5, 600) + 32.0).min(chips.w);
+    let mut time_chip = chips.cut_left(tw);
+    ui.p.fill(time_chip, 8.0, ev_col.alpha(0.20));
+    time_chip.cut_left(7.0);
+    ui.p.icon(g::CLOCK, time_chip.cut_left(14.0), 11.5, ev_col);
+    time_chip.cut_left(5.0);
+    ui.text(&when, time_chip, 11.5, 600, ev_col);
+    chips.cut_left(6.0);
 
-    if !item.description.is_empty() && a.h >= 24.0 {
-        a.cut_top(3.0);
-        let desc = item.description.replace('\n', " ");
-        let dh = if !item.link.is_empty() { (a.h - 32.0).clamp(16.0, 32.0) } else { a.h.min(34.0) };
-        ui.p.text(&desc, a.cut_top(dh), smooth_compose::TextStyle { size: 11.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+    if !item.all_day && item.end > item.start {
+        let dur = span(item.end - item.start);
+        let dw = (ui.p.measure(&dur, 11.5, 600) + 16.0).min(chips.w);
+        if dw >= 32.0 {
+            let dc = chips.cut_left(dw);
+            ui.p.fill(dc, 8.0, c.track);
+            ui.center(&dur, dc, 11.5, 600, c.dim);
+            chips.cut_left(6.0);
+        }
     }
-    if !item.link.is_empty() && a.h >= 28.0 {
-        a.cut_top(4.0);
-        let meet = item.link.contains("meet.google.com") || item.link.contains("zoom.us") || item.link.contains("teams.microsoft.com");
-        let lbl = if meet { tr("Join") } else { tr("Open") };
-        let bw = (ui.p.measure(lbl, 12.0, 600) + 38.0).clamp(76.0, 130.0);
-        ui.button(a.cut_top(26.0).cut_left(bw), Some(g::GLOBE), lbl, Kind::Primary, Act::Url(item.link.clone()));
+    if ongoing {
+        let nw = (ui.p.measure(tr("Now"), 11.0, 600) + 14.0).min(chips.w);
+        if nw >= 28.0 {
+            let nc = chips.cut_left(nw);
+            ui.p.fill(nc, 8.0, ev_col);
+            ui.center(tr("Now"), nc, 11.0, 600, c.on_accent);
+        }
+    }
+
+    // Location row.
+    if !item.place.is_empty() {
+        a.cut_top(8.0);
+        let pw = (a.w - 22.0).max(80.0);
+        let ph = ui.p.shared().measure(&item.place, 12.5, 400, Some(pw)).1.clamp(18.0, 38.0);
+        let mut loc = a.cut_top(ph);
+        ui.p.icon(g::PLACE, rect(loc.x, loc.y + 1.0, 16.0, 16.0), 13.0, ev_col);
+        loc.cut_left(22.0);
+        ui.p.text(&item.place, loc, smooth_compose::TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.text, wrap: true });
+    }
+
+    // Recessed description card.
+    if !item.description.is_empty() {
+        a.cut_top(8.0);
+        let desc = item.description.replace('\n', " ");
+        let dw = (a.w - 20.0).max(80.0);
+        let dh = ui.p.shared().measure(&desc, 12.0, 400, Some(dw)).1.clamp(18.0, 96.0);
+        let dbox = a.cut_top(dh + 16.0);
+        ui.p.fill(dbox, 10.0, if c.dark { Color::BLACK.alpha(0.22) } else { c.track });
+        ui.p.text(&desc, dbox.inset(10.0, 8.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+    }
+
+    // Bottom action bar.
+    a.cut_top(10.0);
+    let mut actions = a.cut_top(30.0);
+    if !item.link.is_empty() {
+        let meet = is_meeting_link(&item.link);
+        let lbl = if meet { tr("Join meeting") } else { tr("Open in Calendar") };
+        let gl = if meet { g::CAMERA } else { g::GLOBE };
+        let bw = (ui.p.measure(lbl, 12.0, 600) + 40.0).clamp(108.0, 180.0).min(actions.w);
+        ui.button(actions.cut_left(bw), Some(gl), lbl, Kind::Primary, Act::Url(item.link.clone()));
+        actions.cut_left(8.0);
+    }
+    let copy_text = [item.title.as_str(), when.as_str(), item.place.as_str(), item.link.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let cw = (ui.p.measure(tr("Copy"), 12.0, 600) + 34.0).clamp(68.0, 100.0).min(actions.w);
+    ui.button(actions.cut_left(cw), Some(g::COPY), tr("Copy"), Kind::Normal, Act::Copy(copy_text));
+    if let Some(k) = item.own {
+        let dr = actions.cut_right(30.0).center(28.0, 28.0);
+        ui.icon_button(dr, g::DELETE, tr("Delete"), Act::EventDelete(k));
     }
 }

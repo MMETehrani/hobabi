@@ -83,11 +83,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "home" => What::Home,
+        "home" => {
+            st.tab = Tab::Calendar;
+            st.cfg.home.timeline = false;
+            What::Home
+        }
         "month" => {
             st.month = true;
-            st.tab = Tab::Todo;
+            st.tab = Tab::Calendar;
             st.cfg.home.timeline = true;
+            What::Home
+        }
+        "todo" => {
+            st.tab = Tab::Todo;
             What::Home
         }
         "notes" => {
@@ -182,8 +190,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.code = None;
                 }
                 if mode == "next" {
-                    st.events[0].start = st.now - 600;
-                    st.events[0].end = st.now + 1200;
+                    st.events[1].start = st.now - 600;
+                    st.events[1].end = st.now + 1200;
                 }
                 What::Island(Island::Pill)
             }
@@ -641,12 +649,23 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         link: link.into(),
     };
     st.events = vec![
-        ev("Design review", "Google Meet", 0, 960, 60, Some("7"), "Walk through calendar timeline & Start menu tabs.", "https://meet.google.com/abc-defg-hij"),
-        ev("Dinner with Ola", "Old Town", 0, 1140, 90, Some("6"), "", ""),
+        Event {
+            title: "روز ایمنی در برابر زلزله و کاهش اثرات بلایای طبیعی".into(),
+            place: String::new(),
+            start: day.at(0),
+            end: day.add(1).at(0),
+            all_day: true,
+            color: smooth_core::google::event_color("9"),
+            description: "مناسبت رسمی تقویم ایران".into(),
+            link: String::new(),
+        },
+        ev("Design review", "Google Meet", 0, 960, 60, Some("7"), "Walk through calendar timeline, Start menu tabs, and full event detail card.", "https://meet.google.com/abc-defg-hij"),
+        ev("طراحی وب (مجازی)", "کلاس آنلاین", 0, 1080, 90, Some("1"), "جلسه هفتگی طراحی رابط کاربری و API", ""),
+        ev("Dinner with Ola", "Old Town", 0, 1200, 90, Some("6"), "", ""),
         ev("Dentist", "", 2, 600, 30, Some("11"), "", ""),
         ev("Release day", "", 4, 540, 60, Some("2"), "", ""),
     ];
-    st.selected_event = Some((st.events[0].start, st.events[0].title.clone()));
+    st.selected_event = Some((st.events[1].start, st.events[1].title.clone()));
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
     st.weather = Some(Weather {
         temp: 17.0,

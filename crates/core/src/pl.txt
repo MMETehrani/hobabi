@@ -553,3 +553,7 @@ Compact = Kompaktowy
 Show folder tabs = Pokaż karty folderów
 Switch between pinned folders at the top of Start = Przełączanie przypiętych folderów u góry menu Start
 Choose file… = Wybierz plik…
+Show calendar as a tab = Pokaż kalendarz jako kartę
+Keep calendar in its own spacious tab alongside To do = Trzyma kalendarz w osobnej, przestronnej karcie obok listy zadań
+Join meeting = Dołącz do spotkania
+Open in Calendar = Otwórz w Kalendarzu
