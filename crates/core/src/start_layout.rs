@@ -41,6 +41,30 @@ pub fn remove_app(folders: &mut [StartFolder], idx: usize, app_id: &str) {
     }
 }
 
+/// Rename folder `idx` if `name` is non-empty. Returns `true` if updated.
+pub fn rename_folder(folders: &mut [StartFolder], idx: usize, name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    if let Some(f) = folders.get_mut(idx) {
+        f.name = name.to_string();
+        return true;
+    }
+    false
+}
+
+/// Move folder at `from` to `to` (clamped to valid range).
+pub fn move_folder(folders: &mut Vec<StartFolder>, from: usize, to: usize) {
+    if from < folders.len() && !folders.is_empty() {
+        let to = to.min(folders.len() - 1);
+        if from != to {
+            let item = folders.remove(from);
+            folders.insert(to, item);
+        }
+    }
+}
+
 /// Imported Start layout: folders plus loose pinned app ids.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedLayout {
@@ -149,9 +173,18 @@ mod tests {
         add_app(&mut folders, 0, "Word");
         add_app(&mut folders, 0, "Excel");
         assert_eq!(folders[0].apps, ["Word", "Excel"]);
-        remove_app(&mut folders, 0, "Word");
-        assert_eq!(folders[0].apps, ["Excel"]);
-        assert_eq!(remove_folder(&mut folders, 0), ["Excel"]);
+        assert!(rename_folder(&mut folders, 0, "Work"));
+        assert_eq!(folders[0].name, "Work");
+        assert!(!rename_folder(&mut folders, 0, "   "));
+        assert_eq!(add_folder(&mut folders, "Games"), Some(1));
+        move_folder(&mut folders, 1, 0);
+        assert_eq!(folders[0].name, "Games");
+        assert_eq!(folders[1].name, "Work");
+        remove_app(&mut folders, 1, "Word");
+        assert_eq!(folders[1].apps, ["Excel"]);
+        assert_eq!(remove_folder(&mut folders, 1), ["Excel"]);
+        assert_eq!(folders.len(), 1);
+        assert_eq!(remove_folder(&mut folders, 0), Vec::<String>::new());
         assert!(folders.is_empty());
     }
 

@@ -9,9 +9,11 @@ use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::collections::HashMap;
 
-const PAD: f32 = 18.0;
-const HEADER_H: f32 = 42.0;
-const FOOTER_H: f32 = 40.0;
+const PAD: f32 = 20.0;
+const SEARCH_H: f32 = 42.0;
+const NAV_H: f32 = 34.0;
+const HEADER_H: f32 = SEARCH_H + 10.0 + NAV_H;
+const FOOTER_H: f32 = 42.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -178,7 +180,7 @@ pub fn draw(ui: &mut Ui) {
         return results(ui, a);
     }
 
-    let mut a = ui.p.area().inset(PAD, 16.0);
+    let mut a = ui.p.area().inset(PAD, 18.0);
     draw_header(ui, a.cut_top(HEADER_H));
     a.cut_top(12.0);
     let foot = a.cut_bottom(FOOTER_H);
@@ -188,36 +190,53 @@ pub fn draw(ui: &mut Ui) {
     draw_footer(ui, foot);
 }
 
-/// Single clean top bar: Search box + sleek `Pinned | Library` switcher + compact Quick Actions capsule.
+/// Clean two-tier modern header:
+/// Row 1: Full-width pill search bar.
+/// Row 2: `Pinned | Library` pill switcher on the left, Quick Actions capsule on the right.
 fn draw_header(ui: &mut Ui, mut r: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let search_r = r.cut_top(SEARCH_H);
+    ui.field(search_r, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 14.5);
+    ui.p.stroke(search_r, (search_r.h / 2.0).min(14.0), 1.0, c.line);
+    r.cut_top(10.0);
+    let mut nav = r.cut_top(NAV_H);
+
+    if st.cfg.search.library_tab {
+        let sw_w = 196.0;
+        let sw = nav.cut_left(sw_w);
+        let on_lib = st.start_tab == StartTab::Library;
+        ui.p.fill(sw, 13.0, c.well);
+        ui.p.stroke(sw, 13.0, 1.0, c.line);
+        let cells = sw.inset(3.0, 3.0).columns(2, 3.0);
+        let segs = [(g::PIN, tr("Pinned"), !on_lib, Act::StartTabSelect(StartTab::Pinned)), (g::APPS, tr("Library"), on_lib, Act::StartTabSelect(StartTab::Library))];
+        for ((gl, lbl, on, act), cell) in segs.into_iter().zip(cells) {
+            if on {
+                ui.p.fill(cell, 10.0, c.raised);
+            }
+            let tw = ui.p.measure(lbl, 12.5, if on { 600 } else { 400 }) + 20.0;
+            let mut inner = cell.center(tw.min(cell.w - 8.0), cell.h);
+            ui.p.icon(gl, inner.cut_left(15.0), 12.5, if on { c.accent } else { c.dim });
+            inner.cut_left(5.0);
+            ui.text(lbl, inner, 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            ui.spot(cell, lbl, 10.0, act).role = Role::Radio(on);
+        }
+    }
+
     if st.cfg.search.quick_actions {
         let acts = quick_actions(st);
         let btn_sz = 32.0;
         let bar_w = acts.len() as f32 * btn_sz + 8.0;
-        if r.w > bar_w + 340.0 {
-            let capsule = r.cut_right(bar_w);
-            r.cut_right(8.0);
+        if nav.w >= bar_w {
+            let capsule = nav.cut_right(bar_w);
             ui.p.fill(capsule, 13.0, c.card);
             ui.p.stroke(capsule, 13.0, 1.0, c.line);
-            let mut inner = capsule.inset(4.0, 5.0);
+            let mut inner = capsule.inset(4.0, 2.0);
             for (gl, lbl, act) in acts {
                 let b = inner.cut_left(btn_sz);
-                ui.icon_button(b.center(30.0, 30.0), gl, lbl, act).tip = Some(lbl.into());
+                ui.icon_button(b.center(28.0, 28.0), gl, lbl, act).tip = Some(lbl.into());
             }
         }
     }
-    if st.cfg.search.library_tab {
-        let sw_w = 166.0;
-        if r.w > sw_w + 180.0 {
-            let sw = r.cut_right(sw_w).inset(0.0, 2.0);
-            r.cut_right(8.0);
-            let on_lib = st.start_tab == StartTab::Library;
-            let items = [(tr("Pinned").to_string(), !on_lib, Act::StartTabSelect(StartTab::Pinned)), (tr("Library").to_string(), on_lib, Act::StartTabSelect(StartTab::Library))];
-            ui.segments(sw, &items);
-        }
-    }
-    ui.field(r, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 14.0);
 }
 
 fn draw_footer(ui: &mut Ui, mut foot: Rect) {
@@ -265,29 +284,29 @@ fn is_active_app(st: &State, id: &str) -> bool {
 }
 
 /// Tile used inside bubbly floating FolderPop & CategoryPop windows.
-pub fn draw_popup_tile(ui: &mut Ui, r: Rect, id: &str) {
-    let m = Metrics { tile_w: 88.0, tile_h: 98.0, icon: 38.0, folder_box: 46.0, mini: 17.0, font: 11.5 };
-    tile(ui, r, id, &m, false);
+pub fn draw_popup_tile(ui: &mut Ui, r: Rect, id: &str, draggable: bool) {
+    let m = Metrics { tile_w: 92.0, tile_h: 102.0, icon: 40.0, folder_box: 48.0, mini: 18.0, font: 11.5 };
+    tile(ui, r, id, &m, draggable);
 }
 
 fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
     let name = ui.st.app_name(id);
     let q = r.inset(3.0, 3.0);
-    let s = ui.spot(q, &name, 14.0, Act::Launch(id.into()));
+    let s = ui.spot(q, &name, 16.0, Act::Launch(id.into()));
     s.alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
     if draggable {
         s.drag = Some(id.into());
     }
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     let icon_r = rect(q.cx() - m.icon / 2.0, q.y + 8.0, m.icon, m.icon);
-    ui.picture(&IconRef::App(key.into()), icon_r);
+    ui.picture_rounded(&IconRef::App(key.into()), icon_r, (m.icon * 0.24).round());
     if is_running(ui.st, id) {
         let active = is_active_app(ui.st, id);
         let w = if active { 12.0 } else { 5.0 };
         let col = if active { ui.c.accent } else { ui.c.faint };
-        ui.p.fill(rect(q.cx() - w / 2.0, icon_r.bottom() + 3.5, w, 2.5), 1.25, col);
+        ui.p.fill(rect(q.cx() - w / 2.0, icon_r.bottom() + 4.0, w, 2.5), 1.25, col);
     }
-    let label_y = icon_r.bottom() + 9.0;
+    let label_y = icon_r.bottom() + 10.0;
     let label_h = (q.bottom() - label_y - 2.0).max(32.0);
     ui.p.text(&name, rect(q.x + 2.0, label_y, q.w - 4.0, label_h), smooth_compose::TextStyle { size: m.font, weight: 400, align: Align::Center, color: ui.c.text, wrap: true });
 }
@@ -295,20 +314,23 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
 fn folder_tile(ui: &mut Ui, r: Rect, idx: usize, name: &str, apps: &[String], m: &Metrics) {
     let c = ui.c;
     let q = r.inset(3.0, 3.0);
-    // Click pops open a bubbly floating glass folder popup right out of this tile!
-    ui.spot(q, name, 14.0, Act::Open(What::Menu(Menu::FolderPop(idx)))).alt = Act::Open(What::Menu(Menu::StartFolder(idx)));
+    // Click pops open a centered bubbly glass folder popup; drag reorders folders; right-click renames/moves/deletes.
+    let s = ui.spot(q, name, 16.0, Act::Open(What::Menu(Menu::FolderPop(idx))));
+    s.alt = Act::Open(What::Menu(Menu::StartFolder(idx)));
+    s.drag = Some(format!("folder:{idx}"));
     let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box);
-    ui.p.fill(box_r, 14.0, c.card);
-    ui.p.stroke(box_r, 14.0, 1.0, c.line);
+    ui.p.fill_gradient(box_r, 16.0, &[(0.0, c.accent.alpha(0.10)), (1.0, c.card)], false);
+    ui.p.stroke(box_r, 16.0, 1.0, c.line);
     if apps.is_empty() {
         ui.p.icon(g::FOLDER, box_r, m.icon * 0.5, c.dim);
     } else {
         let gap = (m.folder_box - 2.0 * m.mini) / 3.0;
+        let mini_rad = (m.mini * 0.24).round();
         for (i, id) in apps.iter().take(4).enumerate() {
             let (col, row) = ((i % 2) as f32, (i / 2) as f32);
             let ir = rect(box_r.x + gap + col * (m.mini + gap), box_r.y + gap + row * (m.mini + gap), m.mini, m.mini);
             let key = ui.st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
-            ui.picture(&IconRef::App(key.into()), ir);
+            ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
         }
     }
     let label_y = box_r.bottom() + 6.0;
@@ -354,8 +376,8 @@ fn library_card(ui: &mut Ui, r: Rect, cat: &str, apps: &[String]) {
         sp.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
         sp.tip = Some(name);
         let key = st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
-        let sz = (well.w - 16.0).clamp(32.0, 42.0);
-        ui.picture(&IconRef::App(key.into()), well.center(sz, sz));
+        let sz = (well.w - 14.0).clamp(32.0, 44.0);
+        ui.picture_rounded(&IconRef::App(key.into()), well.center(sz, sz), (sz * 0.24).round());
         if is_running(st, id) {
             ui.p.fill(rect(well.cx() - 5.0, well.bottom() - 4.0, 10.0, 2.2), 1.1, if is_active_app(st, id) { c.accent } else { c.faint });
         }
@@ -364,17 +386,18 @@ fn library_card(ui: &mut Ui, r: Rect, cat: &str, apps: &[String]) {
         let cell = slots[3];
         let box_sz = cell.w.min(cell.h).min(60.0);
         let box_r = cell.center(box_sz, box_sz);
-        ui.p.fill(box_r, 14.0, c.track);
-        ui.p.stroke(box_r, 14.0, 1.0, c.line);
-        let sp = ui.spot(box_r, &label, 14.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
+        ui.p.fill(box_r, 15.0, c.track);
+        ui.p.stroke(box_r, 15.0, 1.0, c.line);
+        let sp = ui.spot(box_r, &label, 15.0, Act::Open(What::Menu(Menu::CategoryPop(cat.to_string()))));
         sp.tip = Some(format!("+{} {label}", apps.len() - 3));
         let mini = ((box_sz - 14.0) / 2.0).max(16.0);
         let gap = (box_sz - 2.0 * mini) / 3.0;
+        let mini_rad = (mini * 0.24).round();
         for (k, id) in apps.iter().skip(3).take(4).enumerate() {
             let (col, row) = ((k % 2) as f32, (k / 2) as f32);
             let ir = rect(box_r.x + gap + col * (mini + gap), box_r.y + gap + row * (mini + gap), mini, mini);
             let key = st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
-            ui.picture(&IconRef::App(key.into()), ir);
+            ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
         }
     }
 }
@@ -432,13 +455,13 @@ pub fn body(ui: &mut Ui) {
         }
     }
 
-    // Dedicated elevated Most Used shelf card.
+    // Dedicated elevated Most Used shelf card with subtle glass gradient.
     let mu = most_used(st);
     if !mu.is_empty() {
         a.cut_top(12.0);
         let shelf = a.cut_top(30.0 + m.tile_h + 10.0);
-        ui.p.fill(shelf, 16.0, c.card);
-        ui.p.stroke(shelf, 16.0, 1.0, c.line);
+        ui.p.fill_gradient(shelf, 18.0, &[(0.0, c.accent.alpha(0.06)), (1.0, c.card)], false);
+        ui.p.stroke(shelf, 18.0, 1.0, c.line);
         let mut inner = shelf.inset(8.0, 6.0);
         let mut sh = inner.cut_top(26.0);
         ui.p.icon(g::BOLT, sh.cut_left(16.0), 12.5, c.accent);

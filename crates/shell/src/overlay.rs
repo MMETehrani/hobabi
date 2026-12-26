@@ -407,13 +407,15 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grows_from(&p.what).is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let start_rect = self.bar.iter().find(|(_, s)| s.what == What::Start).map(|(_, s)| s.rect).or_else(|| self.pop.as_ref().map(|s| s.rect));
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => {
-                    let x = (p.from.cx() - s.0 / 2.0).clamp(16.0, (cx.ctx.w - s.0 - 16.0).max(16.0));
-                    let y = (p.from.cy() - s.1 / 2.0).clamp(16.0, (cx.ctx.h - s.1 - 16.0).max(16.0));
+                    let host = start_rect.unwrap_or_else(|| rect(0.0, 0.0, cx.ctx.w, cx.ctx.h));
+                    let x = (host.cx() - s.0 / 2.0).clamp(16.0, (cx.ctx.w - s.0 - 16.0).max(16.0));
+                    let y = (host.cy() - s.1 / 2.0).clamp(16.0, (cx.ctx.h - s.1 - 16.0).max(16.0));
                     rect(x, y, s.0, s.1)
                 }
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
@@ -422,7 +424,8 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let menu_anchor = if menu.as_ref().is_some_and(|p| matches!(p.what, What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)))) { (0.5, 0.5) } else { (0.0, 0.0) };
+        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, menu_anchor), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -435,7 +438,7 @@ impl Overlay {
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
-                        What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => (p.from.cx(), p.from.cy()),
+                        What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => (r.cx(), r.cy()),
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),

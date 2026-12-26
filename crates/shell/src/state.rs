@@ -137,6 +137,8 @@ pub enum Field {
     ClipCategory,
     /// Inline input for creating a new Start folder.
     StartFolder,
+    /// Inline input for renaming a Start folder inside `FolderPop`.
+    StartFolderRename,
     /// Google OAuth credentials in Settings.
     GoogleClientId,
     GoogleClientSecret,
@@ -182,6 +184,8 @@ pub enum Act {
     StartPin(String, bool),
     StartTabSelect(StartTab),
     StartFolderAddStart,
+    StartFolderRenameStart(usize),
+    StartFolderMove(usize, i32),
     StartFolderDelete(usize),
     StartFolderAddApp(usize, String),
     StartFolderRemoveApp(usize, String),
@@ -485,6 +489,8 @@ pub struct State {
     pub clip_cat_adding: bool,
     pub start_tab: StartTab,
     pub start_folder_adding: bool,
+    /// Folder index currently being renamed inline inside `FolderPop`.
+    pub start_folder_renaming: Option<usize>,
     /// Folder index currently shown in a `FolderPop` bubble (for context-menu "Remove from folder").
     pub popup_folder: Option<usize>,
     /// Which of them, in search, in that list and in the switcher.
@@ -579,6 +585,7 @@ impl State {
             clip_cat_adding: false,
             start_tab: StartTab::Pinned,
             start_folder_adding: false,
+            start_folder_renaming: None,
             popup_folder: None,
             selected: 0,
             screen_day: 0,

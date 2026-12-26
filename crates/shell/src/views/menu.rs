@@ -113,7 +113,20 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::StartFolder(idx) => {
-            vec![i(g::FOLDER, tr("Open"), Act::Open(What::Menu(Menu::FolderPop(*idx)))), None, bad(g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))]
+            let mut v = vec![i(g::FOLDER, tr("Open"), Act::Open(What::Menu(Menu::FolderPop(*idx)))), i(g::EDIT, tr("Rename folder"), Act::StartFolderRenameStart(*idx))];
+            let len = st.cfg.bar.start_folders.len();
+            if len > 1 {
+                v.push(None);
+                if *idx > 0 {
+                    v.push(i(g::PREV, tr("Move left"), Act::StartFolderMove(*idx, -1)));
+                }
+                if *idx + 1 < len {
+                    v.push(i(g::NEXT, tr("Move right"), Act::StartFolderMove(*idx, 1)));
+                }
+            }
+            v.push(None);
+            v.push(bad(g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx)));
+            v
         }
         Menu::StartCategory(cat) => {
             vec![
@@ -200,10 +213,11 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
-const POP_PAD: f32 = 16.0;
-const POP_HEAD: f32 = 40.0;
-const POP_TILE_W: f32 = 88.0;
-const POP_TILE_H: f32 = 98.0;
+const POP_PAD: f32 = 18.0;
+const POP_HEAD: f32 = 44.0;
+const POP_FOOT: f32 = 22.0;
+const POP_TILE_W: f32 = 92.0;
+const POP_TILE_H: f32 = 102.0;
 
 fn pop_cols(st: &State) -> usize {
     st.cfg.search.folder_popup_cols.clamp(3, 6) as usize
@@ -221,8 +235,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         let cols = pop_cols(st);
         let apps = pop_apps(st, m);
         let rows = apps.len().div_ceil(cols).clamp(1, 4);
+        let foot = if matches!(m, Menu::FolderPop(_)) && !apps.is_empty() { POP_FOOT } else { 0.0 };
         let w = (cols as f32 * POP_TILE_W + POP_PAD * 2.0).min(ctx.w - 32.0);
-        let h = (POP_PAD + POP_HEAD + 10.0 + rows as f32 * POP_TILE_H + POP_PAD).min((ctx.h - 64.0).min(520.0));
+        let h = (POP_PAD + POP_HEAD + 12.0 + rows as f32 * POP_TILE_H + foot + POP_PAD).min((ctx.h - 64.0).min(540.0));
         return (w, h);
     }
     let v = items(st, m);
@@ -234,39 +249,63 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let (st, c) = (ui.st, ui.c);
     if matches!(m, Menu::FolderPop(_) | Menu::CategoryPop(_)) {
-        let mut a = ui.p.area().inset(POP_PAD, POP_PAD);
+        let full = ui.p.area();
+        // Subtle top accent wash for modern glassy depth.
+        ui.p.fill_gradient(rect(full.x, full.y, full.w, POP_PAD + POP_HEAD + 14.0), 24.0, &[(0.0, c.accent.alpha(0.11)), (1.0, c.accent.alpha(0.0))], false);
+        let mut a = full.inset(POP_PAD, POP_PAD);
         let mut head = a.cut_top(POP_HEAD);
-        let (glyph, title, act_right) = match m {
+        let (glyph, title, folder_idx, act_right) = match m {
             Menu::FolderPop(idx) => {
                 let name = st.cfg.bar.start_folders.get(*idx).map_or_else(String::new, |f| f.name.clone());
-                (g::FOLDER, name, Some((g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))))
+                (g::FOLDER, name, Some(*idx), Some((g::DELETE, tr("Delete folder"), Act::StartFolderDelete(*idx))))
             }
-            Menu::CategoryPop(cat) => (crate::views::start::category_glyph(cat), crate::views::start::category_label(cat), Some((g::HIDE, tr("Hide category"), Act::StartCategoryToggle(cat.clone())))),
+            Menu::CategoryPop(cat) => {
+                (crate::views::start::category_glyph(cat), crate::views::start::category_label(cat), None, Some((g::HIDE, tr("Hide category"), Act::StartCategoryToggle(cat.clone()))))
+            }
             _ => unreachable!(),
         };
         let apps = pop_apps(st, m);
-        let badge = head.cut_left(30.0).center(28.0, 28.0);
-        ui.p.fill(badge, 14.0, c.accent.alpha(0.18));
-        ui.p.icon(glyph, badge, 13.5, c.accent);
+        let badge = head.cut_left(34.0).center(32.0, 32.0);
+        ui.p.fill(badge, 12.0, c.accent.alpha(0.18));
+        ui.p.icon(glyph, badge, 15.0, c.accent);
         head.cut_left(10.0);
-        let close_r = head.cut_right(30.0).center(26.0, 26.0);
-        ui.p.fill(close_r, 13.0, c.track);
+
+        let close_r = head.cut_right(30.0).center(28.0, 28.0);
+        ui.p.fill(close_r, 14.0, c.track);
         ui.icon_button(close_r, g::CLOSE, tr("Close"), Act::None);
+
         if let Some((gl, lbl, act)) = act_right {
             head.cut_right(4.0);
-            ui.icon_button(head.cut_right(30.0).center(26.0, 26.0), gl, lbl, act).tip = Some(lbl.into());
+            ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), gl, lbl, act).tip = Some(lbl.into());
+        }
+        if let Some(idx) = folder_idx {
+            head.cut_right(4.0);
+            ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::EDIT, tr("Rename folder"), Act::StartFolderRenameStart(idx)).tip = Some(tr("Rename folder").into());
         }
         let cnt = apps.len().to_string();
         let cw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(24.0);
-        let cr = head.cut_right(cw).center(cw, 20.0);
-        ui.p.fill(cr, 10.0, c.track);
+        let cr = head.cut_right(cw).center(cw, 22.0);
+        ui.p.fill(cr, 11.0, c.track);
         ui.center(&cnt, cr, 11.0, 600, c.dim);
         head.cut_right(8.0);
-        ui.text(&title, head, 15.0, 600, c.text);
 
-        a.cut_top(4.0);
+        if folder_idx.is_some_and(|i| st.start_folder_renaming == Some(i)) {
+            ui.field(head.inset(0.0, 4.0), Field::StartFolderRename, tr("Folder name"), None, 14.0);
+        } else {
+            if let Some(idx) = folder_idx {
+                let s = ui.spot(head, tr("Rename folder"), 10.0, Act::StartFolderRenameStart(idx));
+                s.tip = Some(tr("Rename folder").into());
+            }
+            ui.text(&title, head.inset(4.0, 0.0), 16.0, 600, c.text);
+        }
+
+        a.cut_top(6.0);
         ui.p.fill(rect(a.x, a.y, a.w, 1.0), 0.0, c.line);
         a.cut_top(6.0);
+        if folder_idx.is_some() && !apps.is_empty() {
+            let foot = a.cut_bottom(POP_FOOT);
+            ui.center(tr("Drag apps to reorder or drop outside to remove"), foot, 11.0, 400, c.faint);
+        }
         if apps.is_empty() {
             ui.empty(a, glyph, tr("Right-click an app to add it to this folder"), "");
         } else {
@@ -304,10 +343,11 @@ pub fn body(ui: &mut Ui, m: &Menu) {
     let st = ui.st;
     let apps = pop_apps(st, m);
     let cols = pop_cols(st);
+    let draggable = matches!(m, Menu::FolderPop(_));
     let mut a = ui.p.area();
     for row in apps.chunks(cols) {
         for (id, r) in row.iter().zip(a.cut_top(POP_TILE_H).columns(cols, 0.0)) {
-            crate::views::start::draw_popup_tile(ui, r, id);
+            crate::views::start::draw_popup_tile(ui, r, id, draggable);
         }
     }
 }

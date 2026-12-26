@@ -97,7 +97,38 @@ impl App {
                 self.set_field(Some(Field::StartFolder));
                 self.dirty |= topic::VIEW | topic::EDIT;
             }
+            Act::StartFolderRenameStart(idx) => {
+                let Some(name) = self.st.cfg.bar.start_folders.get(idx).map(|f| f.name.clone()) else { return };
+                self.st.start_folder_renaming = Some(idx);
+                let mut tb = TextBox::default();
+                tb.insert(&name);
+                tb.select_all();
+                self.st.drafts.insert(Field::StartFolderRename, tb);
+                self.st.popup_folder = Some(idx);
+                if !matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::FolderPop(i))) if *i == idx) {
+                    self.open_menu_from(What::Menu(Menu::FolderPop(idx)), at.monitor, at.from);
+                }
+                self.set_field(Some(Field::StartFolderRename));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::StartFolderMove(idx, delta) => {
+                let len = self.st.cfg.bar.start_folders.len();
+                if idx < len && len > 1 {
+                    let target = (idx as isize + delta as isize).clamp(0, len as isize - 1) as usize;
+                    if target != idx {
+                        if self.st.popup_folder == Some(idx) {
+                            self.st.popup_folder = Some(target);
+                        }
+                        self.set(move |c| {
+                            smooth_core::start_layout::move_folder(&mut c.bar.start_folders, idx, target);
+                        });
+                    }
+                }
+            }
             Act::StartFolderDelete(idx) => {
+                if self.st.start_folder_renaming == Some(idx) {
+                    self.st.start_folder_renaming = None;
+                }
                 if self.st.popup_folder == Some(idx) {
                     self.st.popup_folder = None;
                 } else if let Some(cur) = self.st.popup_folder.filter(|c| *c > idx) {
@@ -767,6 +798,19 @@ impl App {
                 clear(self);
                 self.st.start_folder_adding = false;
                 self.set_field(Some(Field::Search));
+                self.dirty |= topic::VIEW;
+            }
+            Field::StartFolderRename => {
+                if let Some(idx) = self.st.start_folder_renaming.take() {
+                    let name = text.clone();
+                    if !name.is_empty() {
+                        self.set(move |c| {
+                            smooth_core::start_layout::rename_folder(&mut c.bar.start_folders, idx, &name);
+                        });
+                    }
+                }
+                clear(self);
+                self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
             Field::GoogleClientId | Field::GoogleClientSecret => self.set_field(None),

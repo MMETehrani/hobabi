@@ -135,10 +135,10 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Pop, Some(key)) if far > APP_DRAG && self.panel() == Some(&What::Start) => {
-                        let place = *place;
+                    (Slot::Bar(Island::Pill) | Slot::Pop | Slot::Menu, Some(key)) if far > APP_DRAG && self.panel() == Some(&What::Start) => {
+                        let (slot, place) = (*slot, *place);
                         self.hide_tip();
-                        self.feel(n, Slot::Pop, place, None);
+                        self.feel(n, slot, place, None);
                         self.grab = Grab::StartApp(key);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
@@ -176,13 +176,18 @@ impl App {
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::StartApp(..) => {
-                // Highlight the folder tile, folder tab, or app tile under the pointer as drop feedback.
+                // Highlight the folder tile or app tile under the pointer (in FolderPop or Start) as drop feedback.
                 let hit = self.screens[n].hit(&self.st, x, y);
-                let place = match hit {
-                    Some((Slot::Pop, p)) => p,
+                let start_p = match hit {
+                    Some((Slot::Bar(Island::Pill), p)) => p,
                     _ => None,
                 };
-                let _ = self.screens[n].with(&self.st, self.motion, Slot::Pop, |cx, s| s.page.hover(cx, place));
+                let menu_p = match hit {
+                    Some((Slot::Menu, p)) => p,
+                    _ => None,
+                };
+                let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Pill), |cx, s| s.page.hover(cx, start_p));
+                let _ = self.screens[n].with(&self.st, self.motion, Slot::Menu, |cx, s| s.page.hover(cx, menu_p));
             }
             Grab::Island(i) => {
                 let i = *i;
@@ -601,54 +606,80 @@ impl App {
         }
     }
     fn drop_start_app(&mut self, n: usize, id: &str, x: f32, y: f32) {
-        let Some((Slot::Pop, Some(place))) = self.screens[n].hit(&self.st, x, y) else { return };
-        let Some(act) = self.screens[n].spot(Slot::Pop, place).map(|(s, _)| s.act.clone()) else { return };
-        let cur_folder = self.st.open_start_folder();
-        match act {
-            Act::Open(What::Menu(Menu::FolderPop(target))) => {
-                let id = id.to_string();
-                self.set(move |c| {
-                    if let Some(from) = cur_folder.filter(|f| *f != target) {
-                        smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
+        let hit = self.screens[n].hit(&self.st, x, y);
+        // Dragging a folder tile onto another folder tile reorders folders.
+        if let Some(src_idx) = id.strip_prefix("folder:").and_then(|s| s.parse::<usize>().ok()) {
+            if let Some((slot @ (Slot::Bar(Island::Pill) | Slot::Pop), Some(place))) = hit {
+                if let Some(Act::Open(What::Menu(Menu::FolderPop(dst_idx)))) = self.screens[n].spot(slot, place).map(|(s, _)| s.act.clone()) {
+                    if src_idx != dst_idx {
+                        self.set(move |c| {
+                            smooth_core::start_layout::move_folder(&mut c.bar.start_folders, src_idx, dst_idx);
+                        });
                     }
-                    smooth_core::start_layout::add_app(&mut c.bar.start_folders, target, &id);
-                });
-            }
-            Act::StartTabSelect(StartTab::Pinned) => {
-                if let Some(from) = cur_folder {
-                    let id = id.to_string();
-                    let base = self.st.pins().to_vec();
-                    self.set(move |c| {
-                        smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
-                        let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
-                        if !pins.iter().any(|p| p == &id) {
-                            pins.push(id.clone());
-                        }
-                    });
                 }
             }
-            Act::Launch(target) if target != id => {
-                let id = id.to_string();
-                if let Some(fi) = cur_folder {
-                    self.set(move |c| {
-                        if let Some(f) = c.bar.start_folders.get_mut(fi) {
-                            if let (Some(a), Some(b)) = (f.apps.iter().position(|x| x == &id), f.apps.iter().position(|x| x == &target)) {
-                                move_item(&mut f.apps, a, b);
+            return;
+        }
+        let cur_folder = self.st.open_start_folder();
+        match hit {
+            Some((Slot::Menu, Some(place))) => {
+                // Reorder apps inside an open FolderPop.
+                if let (Some(fi), Some(Act::Launch(target))) = (cur_folder, self.screens[n].spot(Slot::Menu, place).map(|(s, _)| s.act.clone())) {
+                    if target != id {
+                        let id = id.to_string();
+                        self.set(move |c| {
+                            if let Some(f) = c.bar.start_folders.get_mut(fi) {
+                                if let (Some(a), Some(b)) = (f.apps.iter().position(|x| x == &id), f.apps.iter().position(|x| x == &target)) {
+                                    move_item(&mut f.apps, a, b);
+                                }
                             }
-                        }
-                    });
-                } else {
-                    let base = self.st.pins().to_vec();
-                    self.set(move |c| {
-                        let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
-                        if let Some(b) = pins.iter().position(|x| x == &target) {
-                            if let Some(a) = pins.iter().position(|x| x == &id) {
-                                move_item(pins, a, b);
-                            } else {
-                                pins.insert(b, id.clone());
+                        });
+                    }
+                }
+            }
+            Some((slot @ (Slot::Bar(Island::Pill) | Slot::Pop), place)) => {
+                let act = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| s.act.clone());
+                match act {
+                    Some(Act::Open(What::Menu(Menu::FolderPop(target)))) => {
+                        let id = id.to_string();
+                        self.set(move |c| {
+                            if let Some(from) = cur_folder.filter(|f| *f != target) {
+                                smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
                             }
+                            smooth_core::start_layout::add_app(&mut c.bar.start_folders, target, &id);
+                        });
+                    }
+                    Some(Act::Launch(target)) if target != id => {
+                        let id = id.to_string();
+                        let base = self.st.pins().to_vec();
+                        self.set(move |c| {
+                            if let Some(from) = cur_folder {
+                                smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
+                            }
+                            let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                            if let Some(b) = pins.iter().position(|x| x == &target) {
+                                if let Some(a) = pins.iter().position(|x| x == &id) {
+                                    move_item(pins, a, b);
+                                } else {
+                                    pins.insert(b, id.clone());
+                                }
+                            }
+                        });
+                    }
+                    _ => {
+                        // Dropping an app from FolderPop anywhere outside the popup on Start pulls it out into Pinned.
+                        if let Some(from) = cur_folder {
+                            let id = id.to_string();
+                            let base = self.st.pins().to_vec();
+                            self.set(move |c| {
+                                smooth_core::start_layout::remove_app(&mut c.bar.start_folders, from, &id);
+                                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                                if !pins.iter().any(|p| p == &id) {
+                                    pins.push(id.clone());
+                                }
+                            });
                         }
-                    });
+                    }
                 }
             }
             _ => {}
@@ -771,7 +802,7 @@ impl App {
         if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if self.shown.menu.is_some() {
+        if self.shown.menu.is_some() && self.st.field != Some(Field::StartFolderRename) {
             return;
         }
         if self.st.field.is_none() {
@@ -809,6 +840,12 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if menu && self.st.field == Some(Field::StartFolderRename) => {
+                self.st.start_folder_renaming = None;
+                self.set_field(None);
+                self.dirty |= topic::VIEW;
+                return;
+            }
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {

@@ -1657,6 +1657,9 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            if self.st.start_folder_renaming.take().is_some() && self.st.field == Some(Field::StartFolderRename) {
+                self.set_field(None);
+            }
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
