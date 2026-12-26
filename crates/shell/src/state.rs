@@ -35,6 +35,8 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    /// Separate floating Phone Link companion glass panel beside Start.
+    Phone,
     Code,
     /// What was copied, to choose from.
     Clips,

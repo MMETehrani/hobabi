@@ -539,7 +539,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, s.1 + 80.0)
+            let extra = if *x == What::Start && views::start::show_phone(st, ctx) { views::start::PHONE_GAP + views::start::PHONE_W } else { 0.0 };
+            (s.0 + extra + 80.0, s.1 + 80.0)
         }
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
@@ -559,9 +560,16 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 }
             }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
+                let with_phone = *x == What::Start && views::start::show_phone(st, ctx);
+                let main_w = if with_phone { w - 80.0 - views::start::PHONE_GAP - views::start::PHONE_W } else { w - 80.0 };
+                let r = rect(40.0, 40.0, main_w, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));
                 view(p, st, ctx, x, r);
+                if with_phone {
+                    let pr = rect(r.right() + views::start::PHONE_GAP, r.y, views::start::PHONE_W, r.h);
+                    glass(p, st, pr, views::radius(&What::Phone, pr.h));
+                    view(p, st, ctx, &What::Phone, pr);
+                }
             }
         }
     })?;

@@ -13,8 +13,8 @@ const PAD: f32 = 20.0;
 const SEARCH_H: f32 = 42.0;
 const NAV_H: f32 = 34.0;
 const FOOTER_H: f32 = 40.0;
-const PHONE_GAP: f32 = 22.0;
-const PHONE_W: f32 = 264.0;
+pub const PHONE_GAP: f32 = 12.0;
+pub const PHONE_W: f32 = 264.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -39,8 +39,8 @@ fn metrics(st: &State) -> Metrics {
         StartIconSize::Large => Metrics { tile_w: 104.0, tile_h: 116.0, icon: 48.0, folder_box: 56.0, mini: 22.0, font: 12.0 },
     }
 }
-/// The Phone Link companion only joins Start when enabled, connected, not searching, and the screen fits both.
-fn show_phone(st: &State, ctx: Ctx) -> bool {
+/// Whether the separate floating Phone Link companion panel should slide out beside Start.
+pub fn show_phone(st: &State, ctx: Ctx) -> bool {
     st.cfg.search.phone_link && st.phone.connected && !searching(st) && ctx.w >= panel_width(st, ctx) + PHONE_GAP + PHONE_W + 24.0
 }
 fn cols(st: &State) -> usize {
@@ -148,100 +148,91 @@ fn listed(st: &State) -> &[smooth_platform::apps::App] {
         &[]
     }
 }
-fn phone_pane(ui: &mut Ui, mut a: Rect) {
+/// Separate Windows 11-inspired Phone Link companion glass panel that springs out from behind Start.
+pub fn draw_phone(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let p = &st.phone;
+    let mut a = ui.p.area().inset(18.0, 18.0);
 
-    // Footer aligned with Start's bottom bar.
+    // Footer aligned cleanly with Start's bottom bar.
     let mut foot = a.cut_bottom(FOOTER_H);
     a.cut_bottom(8.0);
-    let set_btn = foot.cut_right(36.0).center(34.0, 34.0);
+    let set_btn = foot.cut_right(34.0).center(32.0, 32.0);
     ui.icon_button(set_btn, g::SETTINGS, tr("Phone Link settings"), Act::Url(p.settings_url.clone())).tip = Some(tr("Phone Link settings").into());
     if let Some(screen_url) = &p.screen_url {
         foot.cut_right(4.0);
-        let scr_btn = foot.cut_right(36.0).center(34.0, 34.0);
+        let scr_btn = foot.cut_right(34.0).center(32.0, 32.0);
         ui.icon_button(scr_btn, g::CAST, tr("Phone screen"), Act::Url(screen_url.clone())).tip = Some(tr("Phone screen").into());
     }
     foot.cut_right(6.0);
     ui.button(foot.inset(0.0, 3.0), Some(g::MOBILE), tr("Phone Link"), Kind::Normal, Act::Url(p.open_url.clone())).tip = Some(tr("Open Phone Link").into());
 
-    // Header card: borderless phone screen preview, device name, status and battery.
-    let head = a.cut_top(86.0);
-    ui.card(head);
+    // Windows 11-style centered phone hero: sleek phone silhouette/preview + centered name + compact status strip.
+    let hero = a.cut_top(134.0);
     let head_url = p.screen_url.clone().unwrap_or_else(|| p.open_url.clone());
     let head_tip = if p.screen_url.is_some() { tr("Phone screen") } else { tr("Open Phone Link") };
-    ui.spot(head, head_tip, 16.0, Act::Url(head_url)).tip = Some(head_tip.into());
-    let mut inner = head.inset(12.0, 11.0);
-    let bezel = inner.cut_left(38.0).center(38.0, 64.0);
-    ui.p.fill(bezel, 9.0, c.well);
+    ui.spot(hero, head_tip, 16.0, Act::Url(head_url)).tip = Some(head_tip.into());
+    let mut h = hero;
+    let bezel = h.cut_top(72.0).center(42.0, 70.0);
+    ui.p.fill(bezel, 10.0, c.well);
     if let Some(bmp) = &p.screen_thumb {
-        ui.p.image(bmp, bezel.inset(2.0, 2.0), 7.0, 1.0);
+        ui.p.image(bmp, bezel.inset(2.0, 2.0), 8.0, 1.0);
     } else {
-        ui.p.icon(g::MOBILE, bezel, 20.0, c.accent);
+        ui.p.icon(g::MOBILE, bezel, 22.0, c.accent);
     }
-    inner.cut_left(12.0);
+    h.cut_top(8.0);
     let title = if p.device_name.is_empty() { tr("Phone Link") } else { p.device_name.as_str() };
-    ui.text(title, inner.cut_top(22.0), 14.0, 600, c.text);
-    let mut st_row = inner.cut_top(18.0);
-    let dot_col = if p.connected { c.good } else { c.faint };
-    ui.p.circle(st_row.x + 4.0, st_row.cy(), 3.5, dot_col);
-    st_row.cut_left(13.0);
-    let st_label = if p.connected { tr("Connected") } else { tr("Not connected") };
-    ui.text(st_label, st_row, 11.5, 400, c.dim);
-    inner.cut_top(4.0);
-    let mut badges = inner.cut_top(20.0);
-    if let Some(pct) = p.battery {
-        let idx = ((pct as usize + 5) / 10).min(10);
-        let bcol = if pct <= 15 {
-            c.bad
-        } else if pct >= 80 {
-            c.good
-        } else {
-            c.dim
-        };
-        let pct_s = format!("{pct}%");
-        let bw = ui.p.measure(&pct_s, 11.5, 600).ceil() + 38.0;
-        let pill = badges.cut_left(bw.min(badges.w));
-        ui.p.fill(pill, 7.0, c.well);
-        let mut pr = pill.inset(6.0, 0.0);
-        ui.p.icon(g::BATTERY[idx], pr.cut_left(15.0), 13.0, bcol);
-        pr.cut_left(4.0);
-        ui.text(&pct_s, pr, 11.5, 600, c.text);
-        badges.cut_left(6.0);
+    ui.center(title, h.cut_top(22.0), 14.5, 600, c.text);
+    h.cut_top(4.0);
+    let status_r = h.cut_top(22.0);
+    // Compact centered status pills (connected dot, Bluetooth, battery %).
+    let pct_s = p.battery.map(|pct| format!("{pct}%"));
+    let mut total_w = 14.0; // connected indicator
+    if p.bluetooth {
+        total_w += 22.0;
     }
-    if p.bluetooth && badges.w >= 24.0 {
-        let bt = badges.cut_left(24.0);
-        ui.p.fill(bt, 7.0, c.well);
-        ui.p.icon(g::BLUETOOTH, bt, 12.0, c.accent);
+    if let Some(s) = &pct_s {
+        total_w += ui.p.measure(s, 11.5, 600) + 26.0;
+    }
+    let mut strip = status_r.center(total_w.min(status_r.w), 22.0);
+    let dot_r = strip.cut_left(14.0);
+    ui.p.circle(dot_r.cx(), dot_r.cy(), 4.5, if p.connected { c.good } else { c.faint });
+    if p.bluetooth {
+        strip.cut_left(4.0);
+        ui.p.icon(g::BLUETOOTH, strip.cut_left(18.0), 12.5, c.dim);
+    }
+    if let (Some(pct), Some(s)) = (p.battery, pct_s) {
+        strip.cut_left(6.0);
+        let idx = ((pct as usize + 5) / 10).min(10);
+        let bcol = if pct <= 15 { c.bad } else if pct >= 80 { c.good } else { c.dim };
+        ui.p.icon(g::BATTERY[idx], strip.cut_left(16.0), 13.0, bcol);
+        strip.cut_left(4.0);
+        ui.text(&s, strip, 11.5, 600, c.dim);
     }
 
-    // 2x2 Quick Actions grid (Calls, Messages, Photos, Send files).
+    // Clean Windows 11-style vertical quick actions list (borderless hover rows).
     a.cut_top(10.0);
     let actions = [
-        (g::PHONE, tr("Calls"), tr("Open dialer and calls"), &p.calls_url),
         (g::MESSAGE, tr("Messages"), tr("View and send messages"), &p.messages_url),
+        (g::PHONE, tr("Calls"), tr("Open dialer and calls"), &p.calls_url),
         (g::PICTURE, tr("Photos"), tr("Browse recent photos"), &p.photos_url),
         (g::SHARE, tr("Send files"), tr("Send files to your phone"), &p.files_url),
     ];
-    for (row_idx, pair) in actions.chunks(2).enumerate() {
-        if row_idx > 0 {
-            a.cut_top(8.0);
-        }
-        let row = a.cut_top(58.0);
-        for ((gl, label, tip, url), cell) in pair.iter().zip(row.columns(2, 8.0)) {
-            ui.card(cell);
-            let sp = ui.spot(cell, label, 14.0, Act::Url((*url).clone()));
-            sp.tip = Some((*tip).into());
-            ui.p.icon(*gl, rect(cell.x, cell.y + 8.0, cell.w, 24.0), 17.0, c.accent);
-            ui.center(label, rect(cell.x + 6.0, cell.bottom() - 22.0, cell.w - 12.0, 16.0), 11.5, 500, c.text);
-        }
+    for (gl, label, tip, url) in actions {
+        let mut row = a.cut_top(38.0).inset(0.0, 1.0);
+        let sp = ui.spot(row, label, 11.0, Act::Url((*url).clone()));
+        sp.tip = Some(tip.into());
+        row.cut_left(10.0);
+        ui.p.icon(gl, row.cut_left(22.0), 15.5, c.accent);
+        row.cut_left(10.0);
+        ui.text(label, row, 13.0, 500, c.text);
     }
 
     // Recent phone activity (messages, calls, photos).
-    a.cut_top(12.0);
-    ui.text(tr("Recent activity"), a.cut_top(24.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+    a.cut_top(14.0);
+    ui.text(tr("Recent activity"), a.cut_top(24.0).inset(6.0, 0.0), 12.5, 600, c.dim);
     if p.recent.is_empty() {
-        ui.para(tr("Open Phone Link to see recent calls, messages and photos"), a.inset(4.0, 6.0), 11.5, c.faint);
+        ui.para(tr("Open Phone Link to see recent calls, messages and photos"), a.inset(6.0, 4.0), 11.5, c.faint);
         return;
     }
     for item in &p.recent {
@@ -317,14 +308,11 @@ pub fn size(st: &State, _sh: &Shared, ctx: Ctx) -> (f32, f32) {
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
-    let main_w = panel_width(st, ctx);
-    let inner_w = main_w - PAD * 2.0;
+    let w = panel_width(st, ctx);
+    let inner_w = w - PAD * 2.0;
     let desired = body_total(st, inner_w).clamp(400.0, 580.0);
     let max_h = (ctx.h - 36.0).min(760.0);
-    let phone = show_phone(st, ctx);
-    let w = if phone { (main_w + PHONE_GAP + PHONE_W).min(ctx.w - 24.0) } else { main_w };
-    let min_h = if phone { 490.0 } else { 0.0 };
-    (w, (PAD + header_h(st) + 12.0 + desired + 8.0 + FOOTER_H + PAD).max(min_h).min(max_h))
+    (w, (PAD + header_h(st) + 12.0 + desired + 8.0 + FOOTER_H + PAD).min(max_h))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -338,11 +326,6 @@ pub fn draw(ui: &mut Ui) {
     }
 
     let mut a = ui.p.area().inset(PAD, 18.0);
-    if show_phone(st, ui.ctx) {
-        let phone = a.cut_right(PHONE_W);
-        a.cut_right(PHONE_GAP);
-        phone_pane(ui, phone);
-    }
     draw_header(ui, a.cut_top(header_h(st)));
     a.cut_top(12.0);
     let foot = a.cut_bottom(FOOTER_H);
@@ -352,11 +335,22 @@ pub fn draw(ui: &mut Ui) {
 }
 
 /// Minimal borderless header matching Smooth's native soft-pill aesthetic:
-/// pure filled search bar + native `ui.segments` `Pinned | Library` switcher (zero strokes).
+/// pure filled search bar (+ Windows 11-style Phone Link collapse/expand toggle when a phone is connected)
+/// and native `ui.segments` `Pinned | Library` switcher.
 fn draw_header(ui: &mut Ui, mut r: Rect) {
-    let st = ui.st;
-    let search_r = r.cut_top(SEARCH_H);
-    ui.field(search_r, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 14.5);
+    let (st, c) = (ui.st, ui.c);
+    let mut search_row = r.cut_top(SEARCH_H);
+    if st.phone.connected {
+        let btn_r = search_row.cut_right(SEARCH_H);
+        search_row.cut_right(8.0);
+        let open = st.cfg.search.phone_link;
+        ui.p.fill(btn_r, (btn_r.h / 2.0).min(14.0), if open { c.accent.alpha(0.20) } else { c.well });
+        ui.p.icon(g::MOBILE, btn_r, 15.5, if open { c.accent } else { c.dim });
+        let sp = ui.spot(btn_r, tr("Phone Link"), (btn_r.h / 2.0).min(14.0), Act::Set(std::rc::Rc::new(|cfg| cfg.search.phone_link ^= true)));
+        sp.role = Role::Toggle(open);
+        sp.tip = Some(tr("Phone Link").into());
+    }
+    ui.field(search_row, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 14.5);
     if st.cfg.search.library_tab {
         r.cut_top(10.0);
         let nav = r.cut_top(NAV_H);
