@@ -622,8 +622,10 @@ impl App {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
+                self.st.brightness_level = Some(v);
+                self.st.brightness_until = Some(Instant::now() + Duration::from_millis(1500));
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
-                self.dirty |= topic::SOUND;
+                self.dirty |= topic::SOUND | topic::PILL;
             }
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
@@ -1017,11 +1019,11 @@ impl App {
             return;
         }
         st.layout_choice = layouts::after(&st.keyboards, going.unwrap_or(st.keyboard), back);
-        // Shown for as long as the key is held.
+        // Shown on the Status island language badge while Win is held.
         st.layout_until = Some(Instant::now() + Duration::from_secs(10));
-        self.dirty |= topic::PILL;
+        self.dirty |= topic::KEYBOARD;
     }
-    /// Change to what was chosen, and show it a little longer.
+    /// Change to what was chosen, updating the Status island indicator directly.
     fn use_layout(&mut self) {
         let Some(id) = self.st.layout_choice.take() else { return };
         if id != self.st.keyboard {
@@ -1029,8 +1031,8 @@ impl App {
             // Windows takes a moment to have it. `Key::Released` looks again whether it did.
             self.st.keyboard = id;
         }
-        self.st.layout_until = Some(Instant::now() + Duration::from_millis(800));
-        self.dirty |= topic::KEYBOARD | topic::PILL;
+        self.st.layout_until = None;
+        self.dirty |= topic::KEYBOARD;
     }
     fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));

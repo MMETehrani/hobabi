@@ -550,7 +550,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.layout_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.brightness_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -816,6 +816,19 @@ impl App {
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
+            }
+            Ev::Brightness(pct) => {
+                let v = (pct as f32 / 100.0).clamp(0.0, 1.0);
+                let prev = self.st.brightness_level.replace(v);
+                let idx = self.st.screens.iter().position(|s| s.monitor == self.st.main).unwrap_or(0);
+                if let Some(s) = self.st.screens.get_mut(idx) {
+                    s.level = v;
+                }
+                // Skip the initial notification Windows fires on registration; show Pill only on real changes.
+                if prev.is_some_and(|old| (old - v).abs() > 0.005) {
+                    self.st.brightness_until = Some(Instant::now() + Duration::from_millis(1500));
+                    self.dirty |= topic::SOUND | topic::PILL;
+                }
             }
             Ev::Power => {
                 if self.power() {

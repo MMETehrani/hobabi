@@ -395,8 +395,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
-    /// The languages of the keyboard, while one is being chosen.
-    Layout,
+    Brightness,
     Toast,
     Shot,
     Code,
@@ -477,6 +476,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub brightness_until: Option<Instant>,
+    pub brightness_level: Option<f32>,
     pub layout_until: Option<Instant>,
     /// What Win+Space has come to while Win is still down.
     pub layout_choice: Option<isize>,
@@ -663,6 +664,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            brightness_until: None,
+            brightness_level: None,
             layout_until: None,
             layout_choice: None,
             tray: vec![],
@@ -811,9 +814,11 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.order.contains(&Island::Notifications));
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.layout_until.is_some_and(|t| t > now) {
-            Pill::Layout
-        } else if self.volume_until.is_some_and(|t| t > now) {
+        let vol = self.volume_until.filter(|t| *t > now);
+        let br = self.brightness_until.filter(|t| *t > now);
+        if br.is_some() && br >= vol {
+            Pill::Brightness
+        } else if vol.is_some() {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.

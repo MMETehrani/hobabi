@@ -409,6 +409,26 @@ impl Glass {
         fade(&self.content, None, 0.0, time.mul_f32(0.45), Duration::ZERO)?;
         fade(&self.root, None, 0.0, time.mul_f32(0.75), time.mul_f32(0.25))
     }
+    /// Slide the glass smoothly from `from` to `to` on a GPU spring while fading in, without scaling distortion.
+    pub fn slide_in(&self, from: Shape, to: Shape, spring: Option<Spring>, fade_time: Duration) -> Result<()> {
+        self.move_to(from, None)?;
+        self.show()?;
+        self.move_to(to, spring)?;
+        if !fade_time.is_zero() {
+            fade(&self.root, Some(0.0), 1.0, fade_time, Duration::ZERO)?;
+        }
+        Ok(())
+    }
+    /// Slide the glass smoothly back to `to` while fading out.
+    pub fn slide_out(&self, to: Shape, spring: Option<Spring>, time: Duration) -> Result<()> {
+        if time.is_zero() || !self.visible() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        self.move_to(to, spring)?;
+        fade(&self.root, None, 0.0, time, Duration::ZERO)
+    }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()

@@ -346,7 +346,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             // With only one there is nothing to tell.
-            if let Some(k) = st.keyboards.iter().find(|k| k.id == st.keyboard).filter(|_| st.cfg.bar.language && st.keyboards.len() > 1) {
+            let active_kb = st.layout_choice.unwrap_or(st.keyboard);
+            if let Some(k) = st.keyboards.iter().find(|k| k.id == active_kb).filter(|_| st.cfg.bar.language && st.keyboards.len() > 1) {
                 chunk(f, tr("Keyboard language"), k.name.clone(), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| f.text(&k.short, 12.5, 600, c.text));
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
@@ -938,19 +939,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
-        Pill::Layout => {
-            f.gap(10.0);
-            for k in &st.keyboards {
-                let (on, w) = (k.id == st.layout_choice.unwrap_or(st.keyboard), f.sh.measure(&k.short, 13.0, 600, None).0.ceil() + 24.0);
-                f.add(w, |ui, r| {
-                    let chip = r.center(r.w, 28.0);
-                    if on {
-                        ui.p.fill(chip, 14.0, c.accent);
-                    }
-                    ui.center(&k.short, chip, 13.0, 600, if on { c.on_accent } else { c.dim });
-                });
-            }
-            f.gap(10.0);
+        Pill::Brightness => {
+            let v = st.brightness_level.or_else(|| st.screens.first().map(|s| s.level)).unwrap_or(0.0).clamp(0.0, 1.0);
+            f.gap(16.0);
+            f.icon(g::SUN, 16.0, c.text);
+            f.gap(12.0);
+            f.add(130.0, |ui, r| {
+                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+                ui.p.fill(b, 3.0, c.track);
+                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+            });
+            f.gap(12.0);
+            f.sized(&percent(v), "100%", 13.0, 600, c.text);
+            f.gap(16.0);
         }
         Pill::Next => {
             let Some((e, kind)) = st.pill_event() else { return };

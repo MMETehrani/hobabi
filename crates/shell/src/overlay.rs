@@ -157,8 +157,8 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
-    /// Separate floating Phone Link companion panel that slides out from behind Start with liquid spring motion.
-    companion: Option<(Surface, Carrier)>,
+    /// Separate floating Phone Link companion panel that slides out cleanly from behind Start.
+    companion: Option<Surface>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
@@ -285,13 +285,7 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self
-            .bar
-            .iter_mut()
-            .map(|b| &mut b.1)
-            .chain(self.companion.as_mut().map(|(s, _)| s))
-            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
-        {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.companion.as_mut()).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -513,7 +507,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        // Separate floating Phone Link companion glass panel beside Start with liquid spring emergence.
+        // Separate floating Phone Link companion glass panel beside Start with smooth slide-out from behind Start.
         let want_phone = if panel.as_ref().is_some_and(|p| p.what == What::Start) && views::start::show_phone(st, cx.ctx) {
             start_rect.map(|sr| {
                 let x = (sr.right() + views::start::PHONE_GAP).min((cx.ctx.w - views::start::PHONE_W - layout::MARGIN).max(layout::MARGIN));
@@ -523,22 +517,29 @@ impl Overlay {
             None
         };
         match (self.companion.as_mut(), want_phone) {
-            (Some((s, _)), Some(r)) => {
+            (Some(s), Some(r)) => {
                 s.update(&cx, &What::Phone, r, dirty, motion.follow().or(motion.panel()))?;
             }
             (None, Some(r)) => {
-                let s = Surface::new(&cx, &self.style, size, &What::Phone, r, (0.0, 0.5))?;
-                let c = Carrier::new(&self.gfx, &s.glass)?;
-                self.panels.Children()?.InsertAtBottom(&c.visual)?;
-                s.glass.show()?;
-                // Emerge smoothly from behind Start's right edge with liquid spring overshoot.
-                c.enter(Away { x: -56.0 * self.scale, y: 0.0, scale: 0.90 }, motion.emerge(0.85), Duration::from_millis(45), motion.content_out())?;
-                self.companion = Some((s, c));
+                let mut s = Surface::new(&cx, &self.style, size, &What::Phone, r, (0.0, 0.5))?;
+                // Place physically behind Start (bars layer when Start expands from bar, panels layer when floating).
+                let host = if st.cfg.bar.floating_panels { &self.panels } else { &self.bars };
+                host.Children()?.InsertAtBottom(&s.glass.root)?;
+                let rad = views::radius(&What::Phone, r.h) * self.scale;
+                let from_shape = smooth_compose::Shape { rect: px(rect(r.x - 28.0, r.y, r.w, r.h), self.scale), radius: rad };
+                let to_shape = smooth_compose::Shape { rect: px(r, self.scale), radius: rad };
+                s.morph_from = Some(from_shape);
+                s.glass.slide_in(from_shape, to_shape, motion.panel(), motion.popover())?;
+                self.companion = Some(s);
             }
             (Some(_), None) => {
-                let (s, c) = self.companion.take().unwrap();
-                c.leave(Away { x: -48.0 * self.scale, y: 0.0, scale: 0.90 }, motion.sink(), Duration::ZERO, motion.popover())?;
-                self.leaving.push((s, Some(c)));
+                let s = self.companion.take().unwrap();
+                let to_shape = s.morph_from.unwrap_or_else(|| {
+                    let r = s.rect;
+                    smooth_compose::Shape { rect: px(rect(r.x - 28.0, r.y, r.w, r.h), self.scale), radius: views::radius(&What::Phone, r.h) * self.scale }
+                });
+                s.glass.slide_out(to_shape, motion.retreat(), motion.popover().mul_f32(0.85))?;
+                self.leaving.push((s, None));
             }
             (None, None) => {}
         }
@@ -673,7 +674,7 @@ impl Overlay {
             let pr = px(r, k);
             v.push((pr.x as i32, pr.y as i32, pr.right() as i32, pr.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
-        for s in [&self.pop, &self.sheet, &self.menu].into_iter().flatten().chain(self.companion.as_ref().map(|(s, _)| s)) {
+        for s in [&self.pop, &self.sheet, &self.menu, &self.companion].into_iter().flatten() {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -707,7 +708,7 @@ impl Overlay {
                 }
             }
         }
-        if let Some((s, _)) = &mut self.companion {
+        if let Some(s) = &mut self.companion {
             if std::mem::take(&mut s.swapped) {
                 out.push(Slot::Companion);
             }
@@ -722,7 +723,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
-            Slot::Companion => self.companion.as_ref().map(|(s, _)| s),
+            Slot::Companion => self.companion.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -733,7 +734,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
-            Slot::Companion => self.companion.as_mut().map(|(s, _)| s),
+            Slot::Companion => self.companion.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
@@ -1033,13 +1034,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self
-            .bar
-            .iter_mut()
-            .map(|b| &mut b.1)
-            .chain(self.companion.as_mut().map(|(s, _)| s))
-            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
-        {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.companion.as_mut()).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {
