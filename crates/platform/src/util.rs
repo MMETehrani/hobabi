@@ -238,6 +238,12 @@ pub fn edit(path: &str) -> bool {
 pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
+/// Empty the Windows Recycle Bin (asks Windows for its standard confirmation dialog).
+pub fn empty_recycle_bin() {
+    unsafe {
+        let _ = SHEmptyRecycleBinW(None, None, 0);
+    }
+}
 
 /// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
 pub fn earn_foreground() {

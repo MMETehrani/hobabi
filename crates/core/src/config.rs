@@ -49,7 +49,18 @@ choice!(Calendar { Jalali, Gregorian });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
+choice!(MagnifyLevel { Normal, Subtle, Strong });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+impl MagnifyLevel {
+    pub fn factor(self) -> f32 {
+        match self {
+            MagnifyLevel::Subtle => 1.18,
+            MagnifyLevel::Normal => 1.38,
+            MagnifyLevel::Strong => 1.58,
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -175,7 +186,11 @@ pub struct Bar {
     /// Only while the bar never hides.
     pub reserve_space: bool,
     pub magnify: bool,
+    pub magnify_level: MagnifyLevel,
     pub labels: bool,
+    pub desktop_expand: bool,
+    pub recycle_bin: bool,
+    pub recent_apps: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -306,7 +321,11 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             magnify: true,
+            magnify_level: MagnifyLevel::Normal,
             labels: true,
+            desktop_expand: false,
+            recycle_bin: false,
+            recent_apps: false,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),

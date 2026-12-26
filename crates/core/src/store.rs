@@ -111,6 +111,54 @@ impl ScreenTime {
         v.truncate(n);
         v
     }
+    /// Most-used app ids over the last 7 days (including today), ordered by usage.
+    pub fn recent_apps(&self, today: Date, n: usize) -> Vec<String> {
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for offset in 0..7 {
+            let key = today.add(-offset).key();
+            if let Some(day_map) = self.days.get(&key) {
+                for (app, secs) in day_map {
+                    *totals.entry(app.clone()).or_default() += *secs;
+                }
+            }
+        }
+        let mut v: Vec<_> = totals.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v.into_iter().take(n).map(|(a, _)| a).collect()
+    }
+}
+
+/// Hourly network byte totals (UTC hour bucket -> `(down_bytes, up_bytes)`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetUsage {
+    pub hours: BTreeMap<i64, (u64, u64)>,
+}
+
+impl NetUsage {
+    pub fn add(&mut self, utc: i64, down: u64, up: u64) {
+        if down == 0 && up == 0 {
+            return;
+        }
+        let bucket = utc.div_euclid(3600);
+        let e = self.hours.entry(bucket).or_default();
+        e.0 = e.0.saturating_add(down);
+        e.1 = e.1.saturating_add(up);
+        let cutoff = bucket - 48;
+        self.hours.retain(|k, _| *k >= cutoff);
+    }
+    pub fn last_24h(&self, utc: i64) -> (u64, u64) {
+        let cur = utc.div_euclid(3600);
+        let from = cur - 23;
+        self.hours.range(from..=cur).fold((0u64, 0u64), |acc, (_, &(d, u))| (acc.0.saturating_add(d), acc.1.saturating_add(u)))
+    }
+    pub fn today(&self, local_now: i64, utc_now: i64) -> (u64, u64) {
+        let since_midnight = local_now.rem_euclid(crate::date::DAY);
+        let start_utc = utc_now - since_midnight;
+        let from = start_utc.div_euclid(3600);
+        let cur = utc_now.div_euclid(3600);
+        self.hours.range(from..=cur).fold((0u64, 0u64), |acc, (_, &(d, u))| (acc.0.saturating_add(d), acc.1.saturating_add(u)))
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +203,19 @@ mod tests {
         s.add(d, "Notepad", 90);
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
+        assert_eq!(s.recent_apps(d, 2), vec!["Edge", "Notepad"]);
         assert_eq!(s.days.len(), 1);
+    }
+    #[test]
+    fn net_usage_tracks_today_and_24h() {
+        let mut n = NetUsage::default();
+        let utc = 1_782_300_000i64;
+        n.add(utc - 30 * 3600, 999, 999);
+        n.add(utc - 5 * 3600, 1000, 500);
+        n.add(utc, 2000, 1000);
+        assert_eq!(n.last_24h(utc), (3000, 1500));
+        // If local time is 2h past midnight, only current bucket is today.
+        let local = (utc / crate::date::DAY) * crate::date::DAY + 7200;
+        assert_eq!(n.today(local, utc), (2000, 1000));
     }
 }

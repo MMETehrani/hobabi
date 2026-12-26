@@ -56,7 +56,13 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = if i == Island::Pill {
+        pill_height(st)
+    } else if i == Island::Apps && st.on_desktop() {
+        48.0
+    } else {
+        H
+    };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -64,6 +70,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 fn pill_height(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
+        _ if st.on_desktop() => 56.0,
         _ => PILL_H,
     }
 }
@@ -441,29 +448,51 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
-fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
+fn recent_bar_apps(st: &State) -> Vec<String> {
+    if !st.cfg.bar.recent_apps {
+        return vec![];
+    }
+    st.screen
+        .recent_apps(Date::of(st.now), 12)
+        .into_iter()
+        .filter(|id| !st.tasks.iter().any(|t| t.id == *id) && !st.cfg.bar.hidden_apps.contains(id) && st.apps.iter().any(|a| a.id == *id))
+        .take(3)
+        .collect()
+}
+
+fn divider(f: &mut Flow) {
     let c = f.c;
+    f.add(10.0, |ui, r| {
+        ui.p.fill(rect(r.cx() - 0.5, r.cy() - 10.0, 1.0, 20.0), 0.5, c.line);
+    });
+}
+
+fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
+    let (c, fh) = (f.c, f.h);
+    let expanded = st.on_desktop();
+    let slot = if expanded { 48.0 } else { SLOT };
+    let icon_sz = if expanded { 31.0 } else { ICON };
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(ICON, ICON), draw: Drawn::Mark, magnify: true });
+    f.add(slot, |ui, r| {
+        let a = r.center(slot - 6.0, fh - 8.0);
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon_sz, icon_sz), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
     let n = st.tasks.len().min(ctx.apps);
     for t in &st.tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(r.center(slot - 4.0, fh - 6.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON);
+            let icon = rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0 - 1.0, icon_sz, icon_sz);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
@@ -490,10 +519,38 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < st.tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = st.tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            ui.spot(r.center(slot - 6.0, fh - 8.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    }
+    let recents = recent_bar_apps(st);
+    if !recents.is_empty() {
+        divider(f);
+        for id in recents {
+            f.add(slot, |ui, r| {
+                let name = st.app_name(&id);
+                let s = ui.spot(r.center(slot - 4.0, fh - 6.0), &name, 11.0, Act::Launch(id.clone()));
+                s.alt = Act::Open(What::Menu(Menu::App(id.clone())));
+                s.tip = Some(name.clone());
+                let key = st.cfg.bar.icons.get(&id).unwrap_or(&id);
+                let draw = match ui.st.icon(key) {
+                    Some(b) => Drawn::Icon(b, 0.88),
+                    None => Drawn::Letter(name),
+                };
+                ui.out.sprites.push(Sprite { key: format!("recent:{id}"), r: rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0, icon_sz, icon_sz), draw, magnify: true });
+            });
+        }
+    }
+    if st.cfg.bar.recycle_bin {
+        divider(f);
+        f.add(slot, |ui, r| {
+            let a = r.center(slot - 6.0, fh - 8.0);
+            ui.p.icon(g::DELETE, a, if expanded { 19.0 } else { 17.0 }, c.dim);
+            let s = ui.spot(a, tr("Recycle Bin"), 11.0, Act::Url("shell:RecycleBinFolder".into()));
+            s.alt = Act::Open(What::Menu(Menu::RecycleBin));
+            s.tip = Some(tr("Recycle Bin").into());
         });
     }
     f.gap(5.0);
@@ -539,11 +596,26 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            if st.on_desktop() {
+                let day = Date::of(st.now);
+                let sub = if st.cfg.general.calendar == smooth_core::config::Calendar::Jalali { smooth_core::i18n::jalali_long_date(day) } else { smooth_core::i18n::long_date(day) };
+                let greet = greeting(st);
+                let w = f.sh.measure(&greet, 14.5, 600, None).0.max(f.sh.measure(&sub, 12.0, 400, None).0).ceil() + 2.0;
+                f.gap(20.0);
+                f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 4.2, c.accent));
+                f.gap(10.0);
+                f.add(w.clamp(120.0, 260.0), |ui, r| {
+                    ui.text(&greet, rect(r.x, 9.0, r.w, 20.0), 14.5, 600, c.text);
+                    ui.text(&sub, rect(r.x, 29.0, r.w, 17.0), 12.0, 400, c.dim);
+                });
+                f.gap(22.0);
+            } else {
+                f.gap(18.0);
+                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+                f.gap(9.0);
+                f.text(&greeting(st), 13.5, 600, c.text);
+                f.gap(20.0);
+            }
         }
         Pill::Agents => {
             let list = st.busy_agents();

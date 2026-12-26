@@ -25,7 +25,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Network => (320.0, PAD * 2.0 + 28.0 + 92.0 + 8.0 + 48.0 + 8.0 + 54.0 + 20.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
@@ -90,9 +90,16 @@ pub fn draw(ui: &mut Ui, w: &What) {
             top(ui, a, false);
         }
         Island::Network => {
-            title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
-            let r = a.cut_top(138.0);
-            a.cut_top(12.0);
+            let right = if st.net.name.is_empty() {
+                tr("Not connected").to_string()
+            } else if st.stats.link_mbps > 0 {
+                format!("{} · {} Mbps", st.net.name, st.stats.link_mbps)
+            } else {
+                st.net.name.clone()
+            };
+            title(ui, &mut a, tr("Network"), &right);
+            let r = a.cut_top(92.0);
+            a.cut_top(8.0);
             ui.card(r);
             let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
             for (k, col) in [(0, c.accent), (1, c.good)] {
@@ -100,14 +107,30 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 while h.len() < 60 {
                     h.insert(0, 0.0);
                 }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
+                ui.p.chart(r.inset(10.0, 12.0), &h, 1.8, col, k == 0);
             }
-            ui.right(&speed(peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
+            ui.right(&speed(peak as f64), rect(r.x, r.y + 4.0, r.w - 8.0, 13.0), 10.0, 400, c.faint);
+            let live = a.cut_top(48.0);
+            a.cut_top(8.0);
+            for (r, (l, v, col)) in live.columns(2, 8.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);
-                ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
-                ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+                ui.p.circle(r.x + 14.0, r.y + 15.0, 3.5, col);
+                ui.text(l, rect(r.x + 23.0, r.y + 7.0, r.w - 28.0, 16.0), 11.0, 400, c.dim);
+                ui.text(&speed(v), rect(r.x + 12.0, r.y + 23.0, r.w - 16.0, 19.0), 13.5, 600, c.text);
+            }
+            let now_utc = utc(st);
+            let (td, tu) = st.net_usage.today(st.now, now_utc);
+            let (h24d, h24u) = st.net_usage.last_24h(now_utc);
+            let usage_row = a.cut_top(54.0);
+            for (r, (label, d, u)) in usage_row.columns(2, 8.0).into_iter().zip([(tr("Today"), td, tu), (tr("Last 24h"), h24d, h24u)]) {
+                ui.card(r);
+                ui.text(label, rect(r.x + 12.0, r.y + 6.0, r.w - 24.0, 14.0), 11.0, 400, c.dim);
+                ui.text(&bytes(d.saturating_add(u)), rect(r.x + 12.0, r.y + 20.0, r.w - 18.0, 16.0), 13.0, 600, c.text);
+                ui.text(&format!("↓ {} · ↑ {}", bytes(d), bytes(u)), rect(r.x + 12.0, r.y + 36.0, r.w - 16.0, 13.0), 10.0, 400, c.faint);
+            }
+            if !st.stats.iface.is_empty() {
+                a.cut_top(4.0);
+                ui.text(&st.stats.iface, a.cut_top(16.0).inset(4.0, 0.0), 10.5, 400, c.faint);
             }
         }
         Island::Disk => {

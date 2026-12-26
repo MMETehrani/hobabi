@@ -473,6 +473,12 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::EmptyRecycleBin => {
+                self.close(false);
+                util::thread("recycle", || {
+                    util::empty_recycle_bin();
+                });
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

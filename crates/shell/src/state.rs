@@ -10,7 +10,7 @@ use smooth_core::google::GoogleTask;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
+use smooth_core::store::{NetUsage, OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
@@ -69,6 +69,7 @@ pub enum Menu {
     Power,
     Stash(u64),
     ClipCategory(String),
+    RecycleBin,
     /// A program that may have nothing but its icon in the notification area.
     Tray(u32),
 }
@@ -244,6 +245,7 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    EmptyRecycleBin,
     Quit,
     RestartExplorer,
 }
@@ -419,6 +421,7 @@ pub struct State {
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
+    pub net_usage: NetUsage,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -507,6 +510,7 @@ impl State {
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
+            net_usage: Default::default(),
             accounts: vec![],
             found: Default::default(),
             github: vec![],
@@ -538,6 +542,10 @@ impl State {
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    /// True when the user enabled desktop expansion and all normal windows are minimized.
+    pub fn on_desktop(&self) -> bool {
+        self.cfg.bar.desktop_expand && !self.wins.iter().any(|w| !w.minimized)
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;

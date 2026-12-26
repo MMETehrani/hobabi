@@ -108,6 +108,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub net_usage: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -243,6 +244,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.net_usage = store::load(&file("net.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -917,9 +919,17 @@ impl App {
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
                 }
+                let save_net = s.rx_delta > 0 || s.tx_delta > 0;
+                if save_net {
+                    st.net_usage.add(util::now(), s.rx_delta, s.tx_delta);
+                }
                 st.stats = s;
                 if let Some(t) = top {
                     st.top = t;
+                }
+                if save_net {
+                    self.unsaved.net_usage = true;
+                    self.after(Tick::Save, 60_000);
                 }
                 self.dirty |= topic::STATS;
             }
@@ -1993,7 +2003,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_level != now.bar.magnify_level {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;
@@ -2017,6 +2027,9 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        if u.net_usage {
+            ok &= store::save(&file("net.json"), &st.net_usage).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
