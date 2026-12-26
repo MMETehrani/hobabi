@@ -66,23 +66,46 @@ impl App {
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
-                if !v.contains(&id) {
+                if !v.iter().any(|p| crate::views::start::same_app(&self.st, p, &id)) {
                     v.push(id);
                 }
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
-                v.retain(|p| *p != id);
+                v.retain(|p| !crate::views::start::same_app(&self.st, p, &id));
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {
                 let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
+                v.retain(|p| !crate::views::start::same_app(&self.st, p, &id));
                 if on {
-                    v.push(id);
+                    v.push(id.clone());
+                    self.set(|c| c.bar.start_pins = Some(v));
+                } else {
+                    // Unpinning from Start also removes the app from any Start folder (pruning empty folders).
+                    let match_indices: Vec<usize> =
+                        self.st.cfg.bar.start_folders.iter().enumerate().filter(|(_, f)| f.apps.iter().any(|a| crate::views::start::same_app(&self.st, a, &id))).map(|(i, _)| i).collect();
+                    let cur_pop = self.st.popup_folder;
+                    let mut close_pop = false;
+                    self.set(|c| {
+                        c.bar.start_pins = Some(v);
+                        for &fi in match_indices.iter().rev() {
+                            if let Some(f) = c.bar.start_folders.get_mut(fi) {
+                                f.apps.retain(|a| !a.eq_ignore_ascii_case(&id));
+                                if f.apps.is_empty() {
+                                    c.bar.start_folders.remove(fi);
+                                    if cur_pop == Some(fi) {
+                                        close_pop = true;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    if close_pop {
+                        self.close_folder();
+                    }
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
             }
             Act::StartTabSelect(tab) => {
                 self.st.start_tab = tab;

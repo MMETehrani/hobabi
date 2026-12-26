@@ -514,6 +514,8 @@ pub struct State {
     pub drag_merge_pending: Option<String>,
     /// Pinned app showing the live Windows 11 folder-creation preview ring around it.
     pub drag_merge_app: Option<String>,
+    /// Pending side-edge reorder target `(target_app_id, insert_after)` while dragging a Start app.
+    pub drag_reorder_pending: Option<(String, bool)>,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -614,6 +616,7 @@ impl State {
             drag_over_folder: None,
             drag_merge_pending: None,
             drag_merge_app: None,
+            drag_reorder_pending: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

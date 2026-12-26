@@ -140,6 +140,37 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// Full Start / FolderPop app tile rendered as an animated GPU sprite so reordering glides with spring physics.
+    StartApp {
+        icon: Option<Rc<Bitmap>>,
+        name: String,
+        icon_sz: f32,
+        folder_box: f32,
+        mini: f32,
+        font: f32,
+        running: bool,
+        active: bool,
+        lifted: bool,
+        merging: bool,
+    },
+    /// Full Start folder squircle tile rendered as an animated GPU sprite so folder reordering glides smoothly.
+    StartFolder {
+        name: String,
+        icons: Vec<Option<Rc<Bitmap>>>,
+        names: Vec<String>,
+        folder_box: f32,
+        mini: f32,
+        font: f32,
+        lifted: bool,
+        targeted: bool,
+    },
+}
+fn opt_bmp_eq(a: &Option<Rc<Bitmap>>, b: &Option<Rc<Bitmap>>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        (None, None) => true,
+        _ => false,
+    }
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,6 +179,14 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (
+                Drawn::StartApp { icon: ia, name: na, icon_sz: sa, folder_box: fa, mini: ma, font: fna, running: ra, active: aa, lifted: la, merging: mga },
+                Drawn::StartApp { icon: ib, name: nb, icon_sz: sb, folder_box: fb, mini: mb, font: fnb, running: rb, active: ab, lifted: lb, merging: mgb },
+            ) => opt_bmp_eq(ia, ib) && na == nb && sa == sb && fa == fb && ma == mb && fna == fnb && ra == rb && aa == ab && la == lb && mga == mgb,
+            (
+                Drawn::StartFolder { name: na, icons: ia, names: nsa, folder_box: fa, mini: ma, font: fna, lifted: la, targeted: ta },
+                Drawn::StartFolder { name: nb, icons: ib, names: nsb, folder_box: fb, mini: mb, font: fnb, lifted: lb, targeted: tb },
+            ) => na == nb && ia.len() == ib.len() && ia.iter().zip(ib.iter()).all(|(x, y)| opt_bmp_eq(x, y)) && nsa == nsb && fa == fb && ma == mb && fna == fnb && la == lb && ta == tb,
             _ => false,
         }
     }
@@ -412,6 +451,78 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
                 p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
             }
+        }
+        Drawn::StartApp { icon, name, icon_sz, folder_box, mini, font, running, active, lifted, merging } => {
+            let q = r.inset(3.0, 3.0);
+            let icon_r = rect(q.cx() - icon_sz / 2.0, q.y + 8.0, *icon_sz, *icon_sz);
+            let rad = (icon_sz * 0.24).round();
+            if *lifted {
+                p.fill(icon_r, rad, c.well);
+            } else if *merging {
+                let box_r = rect(q.cx() - folder_box / 2.0, q.y + 5.0, *folder_box, *folder_box).inset(-4.0, -4.0);
+                p.fill(box_r, 18.0, c.accent.alpha(0.30));
+                let gap = (folder_box - 2.0 * mini) / 3.0;
+                let mini_rad = (mini * 0.24).round();
+                let ir = rect(q.cx() - folder_box / 2.0 + gap, q.y + 5.0 + gap, *mini, *mini);
+                match icon {
+                    Some(b) => p.image(b, ir, mini_rad, 1.0),
+                    None => letter(p, c, name, ir),
+                }
+                let slot2 = rect(ir.right() + gap, ir.y, *mini, *mini);
+                p.fill(slot2, mini_rad, c.accent.alpha(0.45));
+            } else {
+                match icon {
+                    Some(b) => p.image(b, icon_r, rad, 1.0),
+                    None => letter(p, c, name, icon_r),
+                }
+                if *running {
+                    let w = if *active { 12.0 } else { 5.0 };
+                    let col = if *active { c.accent } else { c.faint };
+                    p.fill(rect(q.cx() - w / 2.0, icon_r.bottom() + 4.0, w, 2.5), 1.25, col);
+                }
+            }
+            let label_y = icon_r.bottom() + 10.0;
+            let label_h = (q.bottom() - label_y - 2.0).max(32.0);
+            let label_txt = if *merging { format!("+ {}", smooth_core::i18n::tr("Folder")) } else { name.clone() };
+            let label_col = if *merging {
+                c.accent
+            } else if *lifted {
+                c.faint
+            } else {
+                c.text
+            };
+            p.text(&label_txt, rect(q.x + 2.0, label_y, q.w - 4.0, label_h), TextStyle { size: *font, weight: if *merging { 600 } else { 400 }, align: Align::Center, color: label_col, wrap: true });
+        }
+        Drawn::StartFolder { name, icons, names, folder_box, mini, font, lifted, targeted } => {
+            let q = r.inset(3.0, 3.0);
+            let box_r = rect(q.cx() - folder_box / 2.0, q.y + 5.0, *folder_box, *folder_box);
+            if *lifted {
+                p.fill(box_r, 16.0, c.well);
+            } else {
+                let visual_r = if *targeted { box_r.inset(-3.0, -3.0) } else { box_r };
+                if *targeted {
+                    p.fill(visual_r, 18.0, c.accent.alpha(0.32));
+                } else {
+                    p.fill_gradient(visual_r, 16.0, &[(0.0, c.raised), (1.0, c.card)], false);
+                }
+                if icons.is_empty() {
+                    p.icon(g::FOLDER, box_r, folder_box * 0.42, c.dim);
+                } else {
+                    let gap = (folder_box - 2.0 * mini) / 3.0;
+                    let mini_rad = (mini * 0.24).round();
+                    for (i, bmp) in icons.iter().take(4).enumerate() {
+                        let (col, row) = ((i % 2) as f32, (i / 2) as f32);
+                        let ir = rect(box_r.x + gap + col * (mini + gap), box_r.y + gap + row * (mini + gap), *mini, *mini);
+                        match bmp {
+                            Some(b) => p.image(b, ir, mini_rad, 1.0),
+                            None => letter(p, c, names.get(i).map_or("?", String::as_str), ir),
+                        }
+                    }
+                }
+            }
+            let label_y = box_r.bottom() + 6.0;
+            let label_h = (q.bottom() - label_y - 2.0).max(32.0);
+            p.text(name, rect(q.x + 2.0, label_y, q.w - 4.0, label_h), TextStyle { size: *font, weight: 500, align: Align::Center, color: if *lifted { c.faint } else { c.text }, wrap: true });
         }
     }
 }

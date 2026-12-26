@@ -96,6 +96,23 @@ fn header_h(st: &State) -> f32 {
     }
 }
 
+/// Whether two app identifiers refer to the same app (case-insensitive ID or resolved executable target).
+pub fn same_app(st: &State, a: &str, b: &str) -> bool {
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    fn norm<'a>(st: &'a State, s: &'a str) -> &'a str {
+        if let Some(app) = st.app(s).or_else(|| st.apps.iter().find(|x| x.id.eq_ignore_ascii_case(s))) {
+            if !app.target.is_empty() {
+                return app.target.as_str();
+            }
+            return app.id.as_str();
+        }
+        s
+    }
+    norm(st, a).eq_ignore_ascii_case(norm(st, b))
+}
+
 /// What is pinned in Start (excluding apps already placed inside folders): the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
     let mut v = match &st.cfg.bar.start_pins {
@@ -103,9 +120,14 @@ pub fn pinned(st: &State) -> Vec<String> {
         None => st.pins().to_vec(),
     };
     if !st.cfg.bar.start_folders.is_empty() {
-        v.retain(|id| !st.cfg.bar.start_folders.iter().any(|f| f.apps.iter().any(|a| a == id)));
+        v.retain(|id| !st.cfg.bar.start_folders.iter().any(|f| f.apps.iter().any(|a| same_app(st, a, id))));
     }
     v
+}
+
+/// True if an app is pinned anywhere in Start — either loose in Pinned OR inside any Start folder.
+pub fn is_pinned(st: &State, id: &str) -> bool {
+    pinned(st).iter().any(|p| same_app(st, p, id)) || st.cfg.bar.start_folders.iter().any(|f| f.apps.iter().any(|a| same_app(st, a, id)))
 }
 fn most_used(st: &State) -> Vec<String> {
     if !st.cfg.search.most_used {
@@ -229,10 +251,10 @@ fn is_active_app(st: &State, id: &str) -> bool {
 /// Tile used inside morphing FolderPop & CategoryPop windows.
 pub fn draw_popup_tile(ui: &mut Ui, r: Rect, id: &str, draggable: bool) {
     let m = Metrics { tile_w: 96.0, tile_h: 104.0, icon: 42.0, folder_box: 50.0, mini: 18.0, font: 11.5 };
-    tile(ui, r, id, &m, draggable);
+    tile(ui, r, id, &m, draggable, if draggable { Some("pop") } else { None });
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
+fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool, sprite_ns: Option<&str>) {
     let name = ui.st.app_name(id);
     let q = r.inset(3.0, 3.0);
     let s = ui.spot(q, &name, 16.0, Act::Launch(id.into()));
@@ -242,28 +264,38 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
     }
     let lifted = draggable && ui.st.dragging_start.as_deref() == Some(id);
     let merging = draggable && ui.st.drag_merge_app.as_deref() == Some(id);
+    let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
+    let running = is_running(ui.st, id);
+    let active = running && is_active_app(ui.st, id);
+
+    if let Some(ns) = sprite_ns {
+        // Emit as an animated GPU Body sprite so reordering glides smoothly across the grid!
+        let icon = ui.st.icon(key);
+        ui.out.sprites.push(Sprite {
+            key: format!("{ns}:{id}"),
+            r,
+            draw: Drawn::StartApp { icon, name, icon_sz: m.icon, folder_box: m.folder_box, mini: m.mini, font: m.font, running, active, lifted, merging },
+            magnify: false,
+        });
+        return;
+    }
+
     let icon_r = rect(q.cx() - m.icon / 2.0, q.y + 8.0, m.icon, m.icon);
     let rad = (m.icon * 0.24).round();
     if lifted {
-        // Empty recessed ghost slot while the physical icon floats under the cursor.
         ui.p.fill(icon_r, rad, ui.c.well);
     } else if merging {
-        // Unmistakable Windows 11 hover-to-create-folder preview: glowing frosted folder box
-        // with this app tucked into quadrant 1 and a soft glowing drop slot in quadrant 2.
         let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box).inset(-4.0, -4.0);
         ui.p.fill(box_r, 18.0, ui.c.accent.alpha(0.28));
         let gap = (m.folder_box - 2.0 * m.mini) / 3.0;
         let mini_rad = (m.mini * 0.24).round();
         let ir = rect(q.cx() - m.folder_box / 2.0 + gap, q.y + 5.0 + gap, m.mini, m.mini);
-        let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
         ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
         let slot2 = rect(ir.right() + gap, ir.y, m.mini, m.mini);
         ui.p.fill(slot2, mini_rad, ui.c.accent.alpha(0.42));
     } else {
-        let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
         ui.picture_rounded(&IconRef::App(key.into()), icon_r, rad);
-        if is_running(ui.st, id) {
-            let active = is_active_app(ui.st, id);
+        if running {
             let w = if active { 12.0 } else { 5.0 };
             let col = if active { ui.c.accent } else { ui.c.faint };
             ui.p.fill(rect(q.cx() - w / 2.0, icon_r.bottom() + 4.0, w, 2.5), 1.25, col);
@@ -287,7 +319,6 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
 }
 
 fn folder_tile(ui: &mut Ui, r: Rect, idx: usize, name: &str, apps: &[String], m: &Metrics) {
-    let c = ui.c;
     let q = r.inset(3.0, 3.0);
     let drag_key = format!("folder:{idx}");
     let lifted = ui.st.dragging_start.as_deref() == Some(drag_key.as_str());
@@ -296,36 +327,25 @@ fn folder_tile(ui: &mut Ui, r: Rect, idx: usize, name: &str, apps: &[String], m:
     let s = ui.spot(q, name, 16.0, Act::Open(What::Menu(Menu::FolderPop(idx))));
     s.alt = Act::Open(What::Menu(Menu::StartFolder(idx)));
     s.drag = Some(drag_key);
-    let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box);
-    if lifted {
-        ui.p.fill(box_r, 16.0, c.well);
-    } else {
-        let visual_r = if targeted { box_r.inset(-3.0, -3.0) } else { box_r };
-        if targeted {
-            ui.p.fill(visual_r, 18.0, c.accent.alpha(0.30));
-        } else {
-            ui.p.fill_gradient(visual_r, 16.0, &[(0.0, c.raised), (1.0, c.card)], false);
-        }
-        if apps.is_empty() {
-            ui.p.icon(g::FOLDER, box_r, m.icon * 0.5, c.dim);
-        } else {
-            let gap = (m.folder_box - 2.0 * m.mini) / 3.0;
-            let mini_rad = (m.mini * 0.24).round();
-            for (i, id) in apps.iter().take(4).enumerate() {
-                let (col, row) = ((i % 2) as f32, (i / 2) as f32);
-                let ir = rect(box_r.x + gap + col * (m.mini + gap), box_r.y + gap + row * (m.mini + gap), m.mini, m.mini);
-                let key = ui.st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
-                ui.picture_rounded(&IconRef::App(key.into()), ir, mini_rad);
-            }
-        }
+
+    // Stable sprite key based on folder identity so dragging a folder glides smoothly with GPU spring physics!
+    let stable_key = match apps.first() {
+        Some(first) => format!("fld:{name}:{first}"),
+        None => format!("fld:{name}:empty:{idx}"),
+    };
+    let mut icons = Vec::with_capacity(4);
+    let mut names = Vec::with_capacity(4);
+    for id in apps.iter().take(4) {
+        let key = ui.st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
+        icons.push(ui.st.icon(key));
+        names.push(ui.st.app_name(id));
     }
-    let label_y = box_r.bottom() + 6.0;
-    let label_h = (q.bottom() - label_y - 2.0).max(32.0);
-    ui.p.text(
-        name,
-        rect(q.x + 2.0, label_y, q.w - 4.0, label_h),
-        smooth_compose::TextStyle { size: m.font, weight: 500, align: Align::Center, color: if lifted { c.faint } else { c.text }, wrap: true },
-    );
+    ui.out.sprites.push(Sprite {
+        key: stable_key,
+        r,
+        draw: Drawn::StartFolder { name: name.to_string(), icons, names, folder_box: m.folder_box, mini: m.mini, font: m.font, lifted, targeted },
+        magnify: false,
+    });
 }
 
 /// Clean iOS / VisionOS style App Library glass pod:
@@ -445,7 +465,7 @@ pub fn body(ui: &mut Ui) {
         for (item, r) in row.iter().zip(a.cut_top(m.tile_h).columns(col_n, 0.0)) {
             match item {
                 PinItem::Folder(i, name, apps) => folder_tile(ui, r, *i, name, apps, &m),
-                PinItem::App(id) => tile(ui, r, id, &m, true),
+                PinItem::App(id) => tile(ui, r, id, &m, true, Some("pin")),
             }
         }
     }
@@ -462,7 +482,7 @@ pub fn body(ui: &mut Ui) {
         sh.cut_left(6.0);
         ui.text(tr("Most used"), sh, 12.5, 600, c.dim);
         for (id, r) in mu.iter().zip(inner.cut_top(m.tile_h).columns(col_n, 0.0)) {
-            tile(ui, r, id, &m, true);
+            tile(ui, r, id, &m, true, None);
         }
         a.cut_top(4.0);
     }
@@ -486,7 +506,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in listed(st).chunks(col_n) {
         for (app, r) in row.iter().zip(a.cut_top(m.tile_h).columns(col_n, 0.0)) {
-            tile(ui, r, &app.id, &m, true);
+            tile(ui, r, &app.id, &m, true, None);
         }
     }
 }

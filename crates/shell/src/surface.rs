@@ -47,6 +47,8 @@ struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
     strips: BTreeMap<i32, Layer>,
+    sprites: HashMap<String, (Sprite, ContainerVisual, Layer)>,
+    gone: Vec<(Visual, Instant)>,
     hover: Frame,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -76,7 +78,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), sprites: HashMap::new(), gone: vec![], hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -148,7 +150,81 @@ impl Body {
                 }
             }
         }
+        self.sync_sprites(cx, again)?;
         Ok(())
+    }
+    /// GPU compositor sprites inside the scrolled body (e.g. Start & FolderPop tiles):
+    /// moving tiles glide smoothly across rows & columns with Windows Composition spring physics.
+    fn sync_sprites(&mut self, cx: &Cx, animate: bool) -> Result<()> {
+        let k = cx.scale;
+        let list = std::mem::take(&mut self.out.sprites);
+        if list.is_empty() && self.sprites.is_empty() {
+            return Ok(());
+        }
+        let kids = self.scroller.Children()?;
+        let first = self.sprites.is_empty();
+        let mut old = std::mem::take(&mut self.sprites);
+        let vis_top = self.scroll - 160.0;
+        let vis_bot = self.scroll + self.area.h + 160.0;
+        for s in &list {
+            if s.r.bottom() < vis_top || s.r.y > vis_bot {
+                continue;
+            }
+            let r = px(s.r, k);
+            let was = old.remove(&s.key);
+            let fresh = was.is_none();
+            let (prev, holder, l) = match was {
+                Some(entry) => entry,
+                None => {
+                    let holder = cx.gfx.compositor.CreateContainerVisual()?;
+                    let l = cx.gfx.layer()?;
+                    holder.Children()?.InsertAtTop(&l.visual)?;
+                    kids.InsertAtTop(&holder)?;
+                    (s.clone(), holder, l)
+                }
+            };
+            let changed = prev.draw != s.draw || (prev.r.w - s.r.w).abs() > 0.1 || (prev.r.h - s.r.h).abs() > 0.1;
+            if fresh || changed || l.stale() {
+                l.paint(s.r.w, s.r.h, k, |p| {
+                    let a = p.area();
+                    draw_sprite(p, &cx.st.pal, &s.draw, a)
+                })?;
+                l.stretch()?;
+                l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+                holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+            }
+            glide(&holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh && animate))?;
+            if fresh && !first && animate {
+                fade(&holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                scale(&l.visual, Some(0.65), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+            }
+            self.sprites.insert(s.key.clone(), (s.clone(), holder, l));
+        }
+        let out = cx.motion.popover();
+        for (_, (_, holder, l)) in old {
+            if animate && !out.is_zero() {
+                zoom(&l.visual, None, 0.55, out)?;
+                fade(&holder, None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((holder.cast()?, Instant::now() + out));
+            } else {
+                let _ = kids.Remove(&holder);
+            }
+        }
+        self.out.sprites = list;
+        Ok(())
+    }
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let kids = self.scroller.Children().ok();
+        self.gone.retain(|(v, t)| {
+            if now >= *t {
+                if let Some(k) = &kids {
+                    let _ = k.Remove(v);
+                }
+            }
+            now < *t
+        });
+        self.gone.iter().map(|g| g.1).min()
     }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
@@ -310,7 +386,20 @@ impl Page {
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                if !swap && self.body.as_ref().is_some_and(|b| b.area == area) {
+                    // Keep the existing Body alive when only total height changes (e.g. creating a Start folder)
+                    // so every animated Body sprite keeps its identity and spring-glides to its new slot!
+                    let b = self.body.as_mut().unwrap();
+                    if (b.total - total).abs() > 0.1 {
+                        b.total = total;
+                        let clamped = b.scroll.clamp(0.0, b.limit());
+                        if (clamped - b.scroll).abs() > 0.1 {
+                            b.scroll = clamped;
+                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        }
+                        b.mark(k, None)?;
+                    }
+                } else if swap || self.body.as_ref().is_none_or(|b| b.area != area) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap {
@@ -787,7 +876,12 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let a = self.gone.iter().map(|g| g.2).min();
+        let b = self.body.as_mut().and_then(|b| b.tick(now));
+        match (a, b) {
+            (Some(x), Some(y)) => Some(x.min(y)),
+            (x, y) => x.or(y),
+        }
     }
 }
 

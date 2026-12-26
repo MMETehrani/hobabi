@@ -84,8 +84,10 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
-    /// Hovering a dragged Start app over another app turns it into a new folder preview.
+    /// Hovering a dragged Start app over the center of another app blooms the folder-creation preview.
     FolderMerge,
+    /// Hovering a dragged Start app near the side edge of another app slides icons smoothly into the new order.
+    StartReorder,
 }
 
 struct TrayMenu {
@@ -616,6 +618,9 @@ impl App {
                         self.dirty |= topic::VIEW;
                     }
                 }
+            }
+            Tick::StartReorder => {
+                self.apply_pending_start_reorder();
             }
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {

@@ -144,6 +144,7 @@ impl App {
                         self.st.drag_over_folder = None;
                         self.st.drag_merge_pending = None;
                         self.st.drag_merge_app = None;
+                        self.st.drag_reorder_pending = None;
                         self.dirty |= topic::VIEW;
                         let _ = self.screens[n].hold_start_drag(self.motion, &self.st, &key, (x, y), 0.0);
                         self.grab = Grab::StartApp(key, x);
@@ -615,10 +616,12 @@ impl App {
             s.let_go(self.motion, false);
         }
         self.cancel(Tick::FolderMerge);
+        self.cancel(Tick::StartReorder);
         self.st.dragging_start = None;
         self.st.drag_over_folder = None;
         self.st.drag_merge_pending = None;
         self.st.drag_merge_app = None;
+        self.st.drag_reorder_pending = None;
         if let Some((folders, pins)) = self.drag_backup.take() {
             if folders != self.st.cfg.bar.start_folders || pins != self.st.cfg.bar.start_pins {
                 self.set(move |c| {
@@ -629,8 +632,36 @@ impl App {
         }
         self.dirty |= topic::VIEW;
     }
+    /// Execute a side-edge reorder of the currently dragged Start app relative to the target tile.
+    pub fn apply_pending_start_reorder(&mut self) {
+        let Some((target, after)) = self.st.drag_reorder_pending.take() else { return };
+        let Some(id) = self.st.dragging_start.clone().filter(|k| !k.starts_with("folder:")) else { return };
+        if target == id {
+            return;
+        }
+        let base = self.st.pins().to_vec();
+        self.set(move |c| {
+            let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+            let Some(a) = pins.iter().position(|x| x == &id) else { return };
+            let Some(b) = pins.iter().position(|x| x == &target) else { return };
+            let dest = if after {
+                if a < b {
+                    b
+                } else {
+                    (b + 1).min(pins.len() - 1)
+                }
+            } else if a < b {
+                b.saturating_sub(1)
+            } else {
+                b
+            };
+            if a != dest {
+                move_item(pins, a, dest);
+            }
+        });
+    }
     /// Live physical drag of an app or folder inside Start / FolderPop:
-    /// floats the icon under the cursor with drop shadow & velocity tilt and reflows neighbors in real time.
+    /// floats the icon under the cursor with drop shadow & velocity tilt and reflows neighbors with GPU spring motion.
     fn drag_start_app(&mut self, n: usize, id: &str, prev_x: f32, x: f32, y: f32) {
         let lean = ((x - prev_x) * 1.1).clamp(-14.0, 14.0);
         let _ = self.screens[n].hold_start_drag(self.motion, &self.st, id, (x, y), lean);
@@ -641,8 +672,9 @@ impl App {
         let cur_folder = self.st.open_start_folder();
         let mut over_folder = None;
         let mut keep_merge = false;
+        let mut keep_reorder = false;
 
-        // 1. Live folder-to-folder reordering in Start.
+        // 1. Live folder-to-folder reordering in Start (GPU spring sprites glide smoothly!).
         if let Some(src_idx) = id.strip_prefix("folder:").and_then(|s| s.parse::<usize>().ok()) {
             if let Some((Slot::Bar(Island::Pill), Some(place))) = hit {
                 if let Some(Act::Open(What::Menu(Menu::FolderPop(dst_idx)))) = self.screens[n].spot(Slot::Bar(Island::Pill), place).map(|(s, _)| s.act.clone()) {
@@ -658,7 +690,7 @@ impl App {
             }
         } else {
             // 2. Live app reordering inside FolderPop (Slot::Pop) or Start (Slot::Bar(Pill)),
-            //    glowing drop-target on folders, and Windows 11 hover-to-create-folder gesture on pinned apps.
+            //    glowing drop-target on folders, and distinct center-to-merge vs edge-to-reorder zones!
             match hit {
                 Some((Slot::Pop, Some(place))) if self.shown.folder.is_some() => {
                     if let (Some(fi), Some(Act::Launch(target))) = (cur_folder, self.screens[n].spot(Slot::Pop, place).map(|(s, _)| s.act.clone())) {
@@ -679,27 +711,27 @@ impl App {
                         over_folder = Some(target);
                     }
                     Some((Act::Launch(target), r)) if cur_folder.is_none() && target != id => {
-                        // Generous icon-centered merge zone: hold ~280ms to bloom the Windows 11 folder-creation preview!
-                        // Outer left/right edges (or below text): live-reorder immediately as you drag past.
-                        let in_icon = (x - r.cx()).abs() < r.w * 0.37 && y >= r.y && y <= r.y + r.h * 0.78;
-                        if in_icon {
+                        // Distinct Windows 11 / iOS zones:
+                        // - Center 56% of the tile: HOLD TO CREATE FOLDER (target stays rock-still, NEVER runs away!).
+                        // - Outer left/right 22% edges: DWELL 115ms TO SPRING-SLIDE REORDER!
+                        let in_center = (x - r.cx()).abs() < r.w * 0.28;
+                        if in_center {
                             keep_merge = true;
                             if self.st.drag_merge_pending.as_deref() != Some(target.as_str()) {
                                 self.st.drag_merge_pending = Some(target);
                                 if self.st.drag_merge_app.take().is_some() {
                                     self.dirty |= topic::VIEW;
                                 }
-                                self.later(Tick::FolderMerge, 280);
+                                self.later(Tick::FolderMerge, 140);
                             }
                         } else {
-                            let id = id.to_string();
-                            let base = self.st.pins().to_vec();
-                            self.set(move |c| {
-                                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
-                                if let (Some(a), Some(b)) = (pins.iter().position(|x| x == &id), pins.iter().position(|x| x == &target)) {
-                                    move_item(pins, a, b);
-                                }
-                            });
+                            keep_reorder = true;
+                            let after = x > r.cx();
+                            let want = Some((target, after));
+                            if self.st.drag_reorder_pending != want {
+                                self.st.drag_reorder_pending = want;
+                                self.later(Tick::StartReorder, 115);
+                            }
                         }
                     }
                     _ => {}
@@ -713,6 +745,10 @@ impl App {
             if self.st.drag_merge_app.take().is_some() {
                 self.dirty |= topic::VIEW;
             }
+        }
+        if !keep_reorder {
+            self.cancel(Tick::StartReorder);
+            self.st.drag_reorder_pending = None;
         }
         if self.st.drag_over_folder != over_folder {
             self.st.drag_over_folder = over_folder;
@@ -730,8 +766,11 @@ impl App {
 
         self.screens[n].let_go(self.motion, true);
         self.cancel(Tick::FolderMerge);
+        self.cancel(Tick::StartReorder);
         self.drag_backup = None;
-        let merge_target = self.st.drag_merge_app.take();
+        // Center drop creates a folder even if released slightly before the 140ms preview tick!
+        let merge_target = self.st.drag_merge_app.take().or_else(|| self.st.drag_merge_pending.take());
+        let pending_reorder = self.st.drag_reorder_pending.take();
         self.st.drag_merge_pending = None;
         self.st.dragging_start = None;
         self.st.drag_over_folder = None;
@@ -743,7 +782,7 @@ impl App {
         }
         let cur_folder = self.st.open_start_folder();
 
-        // Windows 11 hover-to-create-folder: released while folder-creation preview was visible!
+        // Windows 11 center-drop folder creation!
         if let (None, Some(target)) = (cur_folder, merge_target.filter(|t| t != id)) {
             let id = id.to_string();
             let base = self.st.pins().to_vec();
@@ -754,6 +793,32 @@ impl App {
             });
             let monitor = self.screens[n].m.id;
             self.open_folder(What::Menu(Menu::FolderPop(new_idx)), monitor, rect(x - 26.0, y - 26.0, 52.0, 52.0));
+            return;
+        }
+
+        // Fast side-edge drop before the 115ms timer fired: apply that reorder right now!
+        if let (None, Some((target, after))) = (cur_folder, pending_reorder.filter(|(t, _)| t != id)) {
+            let id = id.to_string();
+            let base = self.st.pins().to_vec();
+            self.set(move |c| {
+                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                let Some(a) = pins.iter().position(|x| x == &id) else { return };
+                let Some(b) = pins.iter().position(|x| x == &target) else { return };
+                let dest = if after {
+                    if a < b {
+                        b
+                    } else {
+                        (b + 1).min(pins.len() - 1)
+                    }
+                } else if a < b {
+                    b.saturating_sub(1)
+                } else {
+                    b
+                };
+                if a != dest {
+                    move_item(pins, a, dest);
+                }
+            });
             return;
         }
 
