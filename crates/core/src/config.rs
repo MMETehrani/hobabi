@@ -231,6 +231,8 @@ pub struct Bar {
     pub magnify_strength: f32,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// Show the language of the keyboard when there are several.
+    pub language: bool,
     pub disk: DiskShows,
     pub desktop_expand: bool,
     pub recycle_bin: bool,
@@ -419,6 +421,7 @@ impl Default for Bar {
             magnify_strength: 0.45,
             middle_click_closes: false,
             labels: true,
+            language: true,
             disk: DiskShows::Free,
             desktop_expand: false,
             recycle_bin: false,

@@ -84,6 +84,7 @@ pub enum Menu {
     File(String),
     Bar,
     Power,
+    Keyboard,
     Stash(u64),
     ClipCategory(String),
     RecycleBin,
@@ -261,6 +262,8 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    /// Another language for the keyboard.
+    Keyboard(isize),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -451,6 +454,9 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub keyboards: Vec<os::layouts::Layout>,
+    /// The one of the window in front.
+    pub keyboard: isize,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -637,6 +643,8 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            keyboards: vec![],
+            keyboard: 0,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),

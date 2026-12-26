@@ -10,6 +10,7 @@ pub mod files;
 pub mod google;
 pub mod image;
 pub mod keys;
+pub mod layouts;
 pub mod media;
 pub mod net;
 pub mod notify;
