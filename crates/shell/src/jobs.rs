@@ -53,6 +53,9 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
+    GoogleAuth(Result<(), String>),
+    GoogleSync(Result<os::google::SyncData, String>),
+    ImportStartLayout(String),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -68,6 +71,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// Item count in the Windows Recycle Bin changed (triggered by Explorer or bar drops).
+    RecycleBin(i64),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -354,6 +359,10 @@ pub fn github(link: &Link, user: &str) {
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
 }
+/// Where the status line command leaves what Antigravity CLI told it.
+pub fn agy_file() -> PathBuf {
+    data_dir().join("antigravity.json")
+}
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
@@ -386,6 +395,10 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     thread("limits", move || {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
+        let af = agy_file();
+        if let Some(p) = std::fs::read_to_string(&af).ok().and_then(|t| usage::antigravity(&t, age(&af)?)) {
+            all.push(p);
+        }
         if cfg.codex {
             all.extend(codex());
         }
@@ -407,12 +420,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Antigravity, Claude and Codex first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
-            "claude" => 0,
-            "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 0,
+            "claude" => 1,
+            "codex" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -477,6 +491,61 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
+        }
+    });
+}
+
+/// Let the user pick a Start layout JSON file.
+pub fn choose_start_layout(link: &Link) {
+    let link = link.clone();
+    thread("start-layout", move || {
+        if let Some(p) = crate::pick::json_file() {
+            link.send(Msg::ImportStartLayout(p));
+        }
+    });
+}
+
+pub fn google_connect(link: &Link, client_id: String, client_secret: String) {
+    let link = link.clone();
+    thread("google-auth", move || {
+        link.send(Msg::GoogleAuth(os::google::connect(&client_id, &client_secret)));
+    });
+}
+pub fn google_sync(link: &Link, client_id: String, client_secret: String) {
+    let link = link.clone();
+    thread("google-sync", move || {
+        link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+    });
+}
+pub fn google_add_task(link: &Link, client_id: String, client_secret: String, list_id: String, title: String, due: Option<Date>) {
+    let link = link.clone();
+    thread("google-task", move || {
+        if os::google::add_task(&client_id, &client_secret, &list_id, &title, due).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+        }
+    });
+}
+pub fn google_toggle_task(link: &Link, client_id: String, client_secret: String, list_id: String, id: String, title: String, done: bool) {
+    let link = link.clone();
+    thread("google-task", move || {
+        if !id.is_empty() && os::google::toggle_task(&client_id, &client_secret, &list_id, &id, &title, done).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+        }
+    });
+}
+pub fn google_delete_task(link: &Link, client_id: String, client_secret: String, list_id: String, id: String) {
+    let link = link.clone();
+    thread("google-task", move || {
+        if !id.is_empty() && os::google::delete_task(&client_id, &client_secret, &list_id, &id).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+        }
+    });
+}
+pub fn google_add_event(link: &Link, client_id: String, client_secret: String, title: String, start_local: i64) {
+    let link = link.clone();
+    thread("google-event", move || {
+        if os::google::add_event(&client_id, &client_secret, &title, start_local).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
         }
     });
 }

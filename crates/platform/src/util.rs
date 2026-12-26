@@ -242,6 +242,93 @@ pub fn edit(path: &str) -> bool {
 pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
+/// Empty the Windows Recycle Bin (asks Windows for its standard confirmation dialog).
+pub fn empty_recycle_bin() {
+    unsafe {
+        let _ = SHEmptyRecycleBinW(None, None, 0);
+    }
+}
+/// Move one or more files/folders to the Windows Recycle Bin (undoable).
+pub fn recycle_files(paths: &[String]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let mut wide: Vec<u16> = Vec::new();
+    for p in paths {
+        wide.extend(p.encode_utf16());
+        wide.push(0);
+    }
+    wide.push(0);
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(wide.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16, ..Default::default() };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+/// Total number of items currently inside the Windows Recycle Bin across all drives.
+pub fn recycle_bin_count() -> i64 {
+    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    unsafe {
+        if SHQueryRecycleBinW(None, &mut info).is_ok() {
+            info.i64NumItems
+        } else {
+            0
+        }
+    }
+}
+/// Watch every local drive's `$Recycle.Bin` via kernel-blocking change notifications (zero idle CPU).
+/// Invokes `on_change(item_count)` whenever files are deleted to or removed from the Recycle Bin anywhere in Windows.
+pub fn watch_recycle_bin(on_change: crate::Post<i64>) {
+    use windows::Win32::Storage::FileSystem::*;
+    use windows::Win32::System::Threading::{WaitForMultipleObjects, INFINITE};
+    thread("recycle-watch", move || {
+        let mut handles = Vec::new();
+        for letter in b'C'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            let dtype = unsafe { GetDriveTypeW(&HSTRING::from(&root)) };
+            if dtype != 3 {
+                // 3 == DRIVE_FIXED
+                continue;
+            }
+            let bin = format!("{root}$Recycle.Bin");
+            if !std::path::Path::new(&bin).exists() {
+                continue;
+            }
+            if let Ok(h) = unsafe { FindFirstChangeNotificationW(&HSTRING::from(&bin), true, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) } {
+                if !h.is_invalid() {
+                    handles.push(h);
+                }
+            }
+        }
+        if handles.is_empty() {
+            return;
+        }
+        let mut last = recycle_bin_count();
+        loop {
+            let res = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+            let idx = res.0 as usize;
+            if idx >= handles.len() {
+                break;
+            }
+            let _ = unsafe { FindNextChangeNotification(handles[idx]) };
+            // Coalesce rapid multi-file deletions into one clean reaction.
+            std::thread::sleep(std::time::Duration::from_millis(90));
+            let now = recycle_bin_count();
+            if now != last {
+                last = now;
+                on_change(now);
+            }
+        }
+        for h in handles {
+            let _ = unsafe { FindCloseChangeNotification(h) };
+        }
+    });
+}
+/// Path to the user's Downloads folder.
+pub fn downloads_dir() -> Option<String> {
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let s = take(p);
+        (!s.is_empty()).then_some(s)
+    }
+}
 
 /// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
 pub fn earn_foreground() {
@@ -335,6 +422,10 @@ pub mod session {
     pub fn sleep() {
         let _ = allow();
         std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+    }
+    pub fn hibernate() {
+        let _ = allow();
+        std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
     }
     pub fn restart() {
         let _ = allow();

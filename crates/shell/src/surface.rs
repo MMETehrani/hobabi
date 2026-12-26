@@ -29,8 +29,6 @@ pub struct Cx<'a> {
 }
 
 const TILE: f32 = 480.0;
-/// How much an icon grows right under the pointer.
-const GROWTH: f32 = 1.4;
 
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
@@ -49,6 +47,8 @@ struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
     strips: BTreeMap<i32, Layer>,
+    sprites: HashMap<String, (Sprite, ContainerVisual, Layer)>,
+    gone: Vec<(Visual, Instant)>,
     hover: Frame,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -78,7 +78,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), sprites: HashMap::new(), gone: vec![], hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -150,7 +150,81 @@ impl Body {
                 }
             }
         }
+        self.sync_sprites(cx, again)?;
         Ok(())
+    }
+    /// GPU compositor sprites inside the scrolled body (e.g. Start & FolderPop tiles):
+    /// moving tiles glide smoothly across rows & columns with Windows Composition spring physics.
+    fn sync_sprites(&mut self, cx: &Cx, animate: bool) -> Result<()> {
+        let k = cx.scale;
+        let list = std::mem::take(&mut self.out.sprites);
+        if list.is_empty() && self.sprites.is_empty() {
+            return Ok(());
+        }
+        let kids = self.scroller.Children()?;
+        let first = self.sprites.is_empty();
+        let mut old = std::mem::take(&mut self.sprites);
+        let vis_top = self.scroll - 160.0;
+        let vis_bot = self.scroll + self.area.h + 160.0;
+        for s in &list {
+            if s.r.bottom() < vis_top || s.r.y > vis_bot {
+                continue;
+            }
+            let r = px(s.r, k);
+            let was = old.remove(&s.key);
+            let fresh = was.is_none();
+            let (prev, holder, l) = match was {
+                Some(entry) => entry,
+                None => {
+                    let holder = cx.gfx.compositor.CreateContainerVisual()?;
+                    let l = cx.gfx.layer()?;
+                    holder.Children()?.InsertAtTop(&l.visual)?;
+                    kids.InsertAtTop(&holder)?;
+                    (s.clone(), holder, l)
+                }
+            };
+            let changed = prev.draw != s.draw || (prev.r.w - s.r.w).abs() > 0.1 || (prev.r.h - s.r.h).abs() > 0.1;
+            if fresh || changed || l.stale() {
+                l.paint(s.r.w, s.r.h, k, |p| {
+                    let a = p.area();
+                    draw_sprite(p, &cx.st.pal, &s.draw, a)
+                })?;
+                l.stretch()?;
+                l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+                holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+            }
+            glide(&holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh && animate))?;
+            if fresh && !first && animate {
+                fade(&holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                scale(&l.visual, Some(0.65), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+            }
+            self.sprites.insert(s.key.clone(), (s.clone(), holder, l));
+        }
+        let out = cx.motion.popover();
+        for (_, (_, holder, l)) in old {
+            if animate && !out.is_zero() {
+                zoom(&l.visual, None, 0.55, out)?;
+                fade(&holder, None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((holder.cast()?, Instant::now() + out));
+            } else {
+                let _ = kids.Remove(&holder);
+            }
+        }
+        self.out.sprites = list;
+        Ok(())
+    }
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let kids = self.scroller.Children().ok();
+        self.gone.retain(|(v, t)| {
+            if now >= *t {
+                if let Some(k) = &kids {
+                    let _ = k.Remove(v);
+                }
+            }
+            now < *t
+        });
+        self.gone.iter().map(|g| g.1).min()
     }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
@@ -207,7 +281,8 @@ impl Body {
 /// the pointer, the picture inside gives way and hops.
 struct Live {
     sprite: Sprite,
-    pic: Option<(ContainerVisual, Layer)>,
+    /// `(holder, mag, layer)`: `holder` glides along the bar, `mag` applies Apple cosine-bell scale + push, `layer` hops/dips.
+    pic: Option<(ContainerVisual, ContainerVisual, Layer)>,
     dot: Option<Frame>,
 }
 
@@ -219,6 +294,10 @@ pub enum Poke {
     /// So many units high.
     Hop(f32),
     Dip,
+    /// Playful swallow / wiggle bounce (e.g. Recycle Bin eating deleted files).
+    Gulp,
+    /// Pop larger and tilt open while a file is dragged over the Recycle Bin.
+    HoverOpen(bool),
 }
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
@@ -314,7 +393,20 @@ impl Page {
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                if !swap && self.body.as_ref().is_some_and(|b| b.area == area) {
+                    // Keep the existing Body alive when only total height changes (e.g. creating a Start folder)
+                    // so every animated Body sprite keeps its identity and spring-glides to its new slot!
+                    let b = self.body.as_mut().unwrap();
+                    if (b.total - total).abs() > 0.1 {
+                        b.total = total;
+                        let clamped = b.scroll.clamp(0.0, b.limit());
+                        if (clamped - b.scroll).abs() > 0.1 {
+                            b.scroll = clamped;
+                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        }
+                        b.mark(k, None)?;
+                    }
+                } else if swap || self.body.as_ref().is_none_or(|b| b.area != area) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap {
@@ -461,21 +553,25 @@ impl Page {
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
-                        let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
-                        holder.Children()?.InsertAtTop(&l.visual)?;
+                        let holder = cx.gfx.compositor.CreateContainerVisual()?;
+                        let mag = cx.gfx.compositor.CreateContainerVisual()?;
+                        let l = cx.gfx.layer()?;
+                        mag.Children()?.InsertAtTop(&l.visual)?;
+                        holder.Children()?.InsertAtTop(&mag)?;
                         kids.InsertAtTop(&holder)?;
-                        live.pic = Some((holder, l));
+                        live.pic = Some((holder, mag, l));
                     }
-                    let (holder, l) = live.pic.as_ref().unwrap();
+                    let (holder, mag, l) = live.pic.as_ref().unwrap();
                     if fresh || changed || l.stale() {
-                        // Twice the pixels where the picture may grow.
-                        let more = if s.magnify { 2.0 } else { 1.0 };
+                        // Crisp resolution even at 2x Apple magnification.
+                        let more = if s.magnify { 2.5 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
                             draw_sprite(p, &cx.st.pal, &s.draw, a)
                         })?;
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                        mag.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
                     if fresh {
@@ -484,9 +580,9 @@ impl Page {
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
+                        mag.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                            cx.lens.attach_icon(&holder.cast()?, &mag.cast()?)?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -501,10 +597,20 @@ impl Page {
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
         }
+        // Keep running-app dots horizontally locked underneath their magnified icons.
+        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
+            for s in &list {
+                if let Some(id) = s.key.strip_prefix("dot:") {
+                    if let (Some(dot), Some(icon)) = (self.sprites.get(&s.key).and_then(|l| l.dot.as_ref()), self.sprites.get(id).and_then(|l| l.pic.as_ref())) {
+                        let _ = cx.lens.attach_dot(&dot.visual.cast()?, &icon.0.cast()?);
+                    }
+                }
+            }
+        }
         let out = cx.motion.popover();
         for (_, l) in old {
             let v: Visual = match (&l.pic, &l.dot) {
-                (Some((holder, l)), _) => {
+                (Some((holder, _, l)), _) => {
                     zoom(&l.visual, None, 0.4, out)?;
                     holder.cast()?
                 }
@@ -516,6 +622,19 @@ impl Page {
         }
         self.out.sprites = list;
         Ok(())
+    }
+    /// Logical `(min_cx, max_cx)` of all magnified icons on this page.
+    pub fn magnify_bounds(&self) -> Option<(f32, f32)> {
+        let mut lo = f32::MAX;
+        let mut hi = f32::MIN;
+        for s in &self.out.sprites {
+            if s.magnify {
+                let cx = s.r.cx();
+                lo = lo.min(cx);
+                hi = hi.max(cx);
+            }
+        }
+        (lo <= hi).then_some((lo, hi))
     }
     /// Put a held sprite under the pointer.
     pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
@@ -535,7 +654,7 @@ impl Page {
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
+        let Some((_, _, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
         let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
         match p {
@@ -546,13 +665,15 @@ impl Page {
             // A smaller hop takes less time.
             Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
             Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            Poke::Gulp => play::gulp(&v, LEAP * 0.9 * up, cx.motion.hop().mul_f32(1.15).max(Duration::from_millis(420))),
+            Poke::HoverOpen(on) => play::hover_open(&v, on, cx.motion.bounce()),
         }
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
         let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
-            let Some((_, p)) = &l.pic else { continue };
+            let Some((_, _, p)) = &l.pic else { continue };
             let far = (l.sprite.r.cx() - x).abs();
             let after = after + cx.motion.wave(far * 2.2);
             let on = cx.motion.emerge((1.0 - far / 400.0).max(0.0));
@@ -567,7 +688,7 @@ impl Page {
             return Ok(());
         }
         match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+            Some((_, _, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
             None => Ok(()),
         }
     }
@@ -762,7 +883,12 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let a = self.gone.iter().map(|g| g.2).min();
+        let b = self.body.as_mut().and_then(|b| b.tick(now));
+        match (a, b) {
+            (Some(x), Some(y)) => Some(x.min(y)),
+            (x, y) => x.or(y),
+        }
     }
 }
 
@@ -776,6 +902,8 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// If opened via shared-element morph (e.g., FolderPop / CategoryPop), the tile shape to morph back into on close.
+    pub morph_from: Option<Shape>,
 }
 
 impl Surface {
@@ -787,7 +915,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, morph_from: None };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)

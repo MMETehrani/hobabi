@@ -125,6 +125,7 @@ pub fn uninstall() -> Done {
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
     let _ = claude_undo();
+    let _ = agy_undo();
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
     if exe() == to {
@@ -271,6 +272,103 @@ pub fn claude_line() {
     let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
     let left = if ai.count == smooth_core::config::Count::Left { " left" } else { "" };
     let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();
+    for w in plan.iter().flat_map(|p| &p.windows) {
+        out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
+    }
+    println!("{out}");
+}
+
+// Antigravity CLI (`agy`) statusLine integration (5-hour and weekly quota pools).
+
+const AGY_FLAG: &str = "--agy-statusline";
+
+fn agy_settings() -> PathBuf {
+    folder("USERPROFILE", r".gemini\antigravity-cli").join("settings.json")
+}
+fn agy_earlier_line() -> PathBuf {
+    util::data_dir().join("agy-line.txt")
+}
+fn read_agy_settings() -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let p = agy_settings();
+    match std::fs::read_to_string(&p) {
+        Ok(t) if t.trim().is_empty() => Ok(Default::default()),
+        Ok(t) => match serde_json::from_str(t.trim_start_matches('\u{feff}')) {
+            Ok(serde_json::Value::Object(m)) => Ok(m),
+            _ => Err(format!("{}: {}", tr("This file cannot be read"), p.display())),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn write_agy_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(m)).map_err(|e| e.to_string())?;
+    write_atomic(&agy_settings(), (text + "\n").as_bytes()).map_err(|e| e.to_string())
+}
+pub fn agy_ready() -> bool {
+    read_agy_settings().is_ok_and(|m| line_of(&m).is_some_and(|c| c.contains(AGY_FLAG)))
+}
+pub fn agy_setup() -> Result<(), String> {
+    let mut m = read_agy_settings()?;
+    let p = agy_settings();
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match line_of(&m) {
+        Some(c) if c.contains(AGY_FLAG) => {}
+        Some(c) => write_atomic(&agy_earlier_line(), c.as_bytes()).map_err(|e| e.to_string())?,
+        None => {
+            let _ = std::fs::remove_file(agy_earlier_line());
+        }
+    }
+    let copy = p.with_extension("json.before-smooth");
+    if p.exists() && !copy.exists() {
+        std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
+    }
+    let path = util::short_path(&exe()).replace('\\', "/");
+    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
+    let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
+    line.insert("type".into(), "command".into());
+    line.insert("command".into(), format!("{path} {AGY_FLAG}").into());
+    line.insert("stack_with_default".into(), true.into());
+    m.insert("statusLine".into(), line.into());
+    write_agy_settings(m)
+}
+fn agy_undo() -> Result<(), String> {
+    let mut m = read_agy_settings()?;
+    if !line_of(&m).is_some_and(|c| c.contains(AGY_FLAG)) {
+        return Ok(());
+    }
+    match std::fs::read_to_string(agy_earlier_line()) {
+        Ok(c) => m["statusLine"]["command"] = c.into(),
+        Err(_) => {
+            m.shift_remove("statusLine");
+        }
+    }
+    write_agy_settings(m)
+}
+pub fn agy_line() {
+    let mut json = String::new();
+    let _ = std::io::stdin().read_to_string(&mut json);
+    let plan = smooth_core::usage::antigravity(&json, util::now());
+    if plan.is_some() {
+        let _ = write_atomic(&crate::jobs::agy_file(), json.as_bytes());
+    }
+    if let Ok(line) = std::fs::read_to_string(agy_earlier_line()) {
+        let bash = (std::env::var_os("MSYSTEM").is_some() || std::env::var_os("SHELL").is_some()).then(git_bash).flatten();
+        let args = if bash.is_some() { &["-c"][..] } else { &["-NoProfile", "-Command"][..] };
+        let mut c = Command::new(bash.unwrap_or("powershell.exe".into()));
+        c.args(args).arg(line).stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0);
+        if let Ok(mut p) = c.spawn() {
+            if let Some(mut i) = p.stdin.take() {
+                let _ = i.write_all(json.as_bytes());
+            }
+            let _ = p.wait();
+            return;
+        }
+    }
+    let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
+    let left = if ai.count == smooth_core::config::Count::Left { " left" } else { "" };
+    let mut out = "Antigravity".to_string();
     for w in plan.iter().flat_map(|p| &p.windows) {
         out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
     }

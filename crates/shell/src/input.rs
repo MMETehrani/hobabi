@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// An app or folder being dragged live inside Start or FolderPop, plus last X for tilt physics.
+    StartApp(String, f32),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -133,6 +135,20 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (Slot::Bar(Island::Pill) | Slot::Pop, Some(key)) if far > APP_DRAG && self.panel() == Some(&What::Start) => {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.feel(n, slot, place, None);
+                        self.drag_backup = Some((self.st.cfg.bar.start_folders.clone(), self.st.cfg.bar.start_pins.clone()));
+                        self.st.dragging_start = Some(key.clone());
+                        self.st.drag_over_folder = None;
+                        self.st.drag_merge_pending = None;
+                        self.st.drag_merge_app = None;
+                        self.st.drag_reorder_pending = None;
+                        self.dirty |= topic::VIEW;
+                        let _ = self.screens[n].hold_start_drag(self.motion, &self.st, &key, (x, y), 0.0);
+                        self.grab = Grab::StartApp(key, x);
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -167,6 +183,10 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::StartApp(id, prev_x) => {
+                let (id, prev_x) = (id.clone(), *prev_x);
+                self.drag_start_app(n, &id, prev_x, x, y);
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -237,7 +257,7 @@ impl App {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(&self.st, None, self.motion);
                 }
             }
         }
@@ -246,8 +266,12 @@ impl App {
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
-            if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
+            if over_apps {
+                if !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
+                    self.screens[n].magnify(&self.st, at.map(|a| a.0), self.motion);
+                } else if let Some((x, _)) = at {
+                    self.screens[n].lens_to(x);
+                }
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -346,6 +370,11 @@ impl App {
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
             self.close_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
+            return;
+        }
+        if self.shown.folder.is_some() && !matches!(hit, Some((Slot::Pop, _))) {
+            self.close_folder();
+            // Clicking outside the folder popup closes it cleanly without dismissing Start.
             return;
         }
         let Some((slot, place)) = hit else { return };
@@ -466,6 +495,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::StartApp(id, _) => self.drop_start_app(n, &id, x, y),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -493,6 +523,9 @@ impl App {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
+            }
+            Grab::StartApp(..) => {
+                self.cancel_start_drag();
             }
             Grab::Island(..) => {
                 self.shown.held = None;
@@ -541,6 +574,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Magnify => self.set(|c| c.bar.magnify_strength = v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -578,6 +612,293 @@ impl App {
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
+        }
+    }
+    /// Restore pre-drag Start layout if the user cancels (drops outside Start or presses Esc).
+    fn cancel_start_drag(&mut self) {
+        for s in &mut self.screens {
+            s.let_go(self.motion, false);
+        }
+        self.cancel(Tick::FolderMerge);
+        self.cancel(Tick::StartReorder);
+        self.st.dragging_start = None;
+        self.st.drag_over_folder = None;
+        self.st.drag_merge_pending = None;
+        self.st.drag_merge_app = None;
+        self.st.drag_reorder_pending = None;
+        if let Some((folders, pins)) = self.drag_backup.take() {
+            if folders != self.st.cfg.bar.start_folders || pins != self.st.cfg.bar.start_pins {
+                self.set(move |c| {
+                    c.bar.start_folders = folders.clone();
+                    c.bar.start_pins = pins.clone();
+                });
+            }
+        }
+        self.dirty |= topic::VIEW;
+    }
+    /// Execute a side-edge reorder of the currently dragged Start app relative to the target tile.
+    pub fn apply_pending_start_reorder(&mut self) {
+        let Some((target, after)) = self.st.drag_reorder_pending.take() else { return };
+        let Some(id) = self.st.dragging_start.clone().filter(|k| !k.starts_with("folder:")) else { return };
+        if target == id {
+            return;
+        }
+        let base = self.st.pins().to_vec();
+        self.set(move |c| {
+            let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+            let Some(a) = pins.iter().position(|x| x == &id) else { return };
+            let Some(b) = pins.iter().position(|x| x == &target) else { return };
+            let dest = if after {
+                if a < b {
+                    b
+                } else {
+                    (b + 1).min(pins.len() - 1)
+                }
+            } else if a < b {
+                b.saturating_sub(1)
+            } else {
+                b
+            };
+            if a != dest {
+                move_item(pins, a, dest);
+            }
+        });
+    }
+    /// Live physical drag of an app or folder inside Start / FolderPop:
+    /// floats the icon under the cursor with drop shadow & velocity tilt and reflows neighbors with GPU spring motion.
+    fn drag_start_app(&mut self, n: usize, id: &str, prev_x: f32, x: f32, y: f32) {
+        let lean = ((x - prev_x) * 1.1).clamp(-14.0, 14.0);
+        let _ = self.screens[n].hold_start_drag(self.motion, &self.st, id, (x, y), lean);
+        if let Grab::StartApp(_, px) = &mut self.grab {
+            *px = x;
+        }
+        let hit = self.screens[n].hit(&self.st, x, y);
+        let cur_folder = self.st.open_start_folder();
+        let mut over_folder = None;
+        let mut keep_merge = false;
+        let mut keep_reorder = false;
+
+        // 1. Live folder-to-folder reordering in Start (GPU spring sprites glide smoothly!).
+        if let Some(src_idx) = id.strip_prefix("folder:").and_then(|s| s.parse::<usize>().ok()) {
+            if let Some((Slot::Bar(Island::Pill), Some(place))) = hit {
+                if let Some(Act::Open(What::Menu(Menu::FolderPop(dst_idx)))) = self.screens[n].spot(Slot::Bar(Island::Pill), place).map(|(s, _)| s.act.clone()) {
+                    if src_idx != dst_idx {
+                        let new_key = format!("folder:{dst_idx}");
+                        self.grab = Grab::StartApp(new_key.clone(), x);
+                        self.st.dragging_start = Some(new_key);
+                        self.set(move |c| {
+                            smooth_core::start_layout::move_folder(&mut c.bar.start_folders, src_idx, dst_idx);
+                        });
+                    }
+                }
+            }
+        } else {
+            // 2. Live app reordering inside FolderPop (Slot::Pop) or Start (Slot::Bar(Pill)),
+            //    glowing drop-target on folders, and distinct center-to-merge vs edge-to-reorder zones!
+            match hit {
+                Some((Slot::Pop, Some(place))) if self.shown.folder.is_some() => {
+                    if let (Some(fi), Some(Act::Launch(target))) = (cur_folder, self.screens[n].spot(Slot::Pop, place).map(|(s, _)| s.act.clone())) {
+                        if target != id {
+                            let id = id.to_string();
+                            self.set(move |c| {
+                                if let Some(f) = c.bar.start_folders.get_mut(fi) {
+                                    if let (Some(a), Some(b)) = (f.apps.iter().position(|x| x == &id), f.apps.iter().position(|x| x == &target)) {
+                                        move_item(&mut f.apps, a, b);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+                Some((Slot::Bar(Island::Pill), Some(place))) => match self.screens[n].spot(Slot::Bar(Island::Pill), place).map(|(s, r)| (s.act.clone(), r)) {
+                    Some((Act::Open(What::Menu(Menu::FolderPop(target))), _)) => {
+                        over_folder = Some(target);
+                    }
+                    Some((Act::Launch(target), r)) if cur_folder.is_none() && target != id => {
+                        // Distinct Windows 11 / iOS zones:
+                        // - Center 56% of the tile: HOLD TO CREATE FOLDER (target stays rock-still, NEVER runs away!).
+                        // - Outer left/right 22% edges: DWELL 115ms TO SPRING-SLIDE REORDER!
+                        let in_center = (x - r.cx()).abs() < r.w * 0.28;
+                        if in_center {
+                            keep_merge = true;
+                            if self.st.drag_merge_pending.as_deref() != Some(target.as_str()) {
+                                self.st.drag_merge_pending = Some(target);
+                                if self.st.drag_merge_app.take().is_some() {
+                                    self.dirty |= topic::VIEW;
+                                }
+                                self.later(Tick::FolderMerge, 140);
+                            }
+                        } else {
+                            keep_reorder = true;
+                            let after = x > r.cx();
+                            let want = Some((target, after));
+                            if self.st.drag_reorder_pending != want {
+                                self.st.drag_reorder_pending = want;
+                                self.later(Tick::StartReorder, 115);
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        if !keep_merge {
+            self.cancel(Tick::FolderMerge);
+            self.st.drag_merge_pending = None;
+            if self.st.drag_merge_app.take().is_some() {
+                self.dirty |= topic::VIEW;
+            }
+        }
+        if !keep_reorder {
+            self.cancel(Tick::StartReorder);
+            self.st.drag_reorder_pending = None;
+        }
+        if self.st.drag_over_folder != over_folder {
+            self.st.drag_over_folder = over_folder;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    fn drop_start_app(&mut self, n: usize, id: &str, x: f32, y: f32) {
+        let hit = self.screens[n].hit(&self.st, x, y);
+        // Dropping outside Start and outside FolderPop cancels the drag and restores the original layout!
+        let inside_start = matches!(hit, Some((Slot::Bar(Island::Pill) | Slot::Pop, _)));
+        if !inside_start {
+            self.cancel_start_drag();
+            return;
+        }
+
+        self.screens[n].let_go(self.motion, true);
+        self.cancel(Tick::FolderMerge);
+        self.cancel(Tick::StartReorder);
+        self.drag_backup = None;
+        // Center drop creates a folder even if released slightly before the 140ms preview tick!
+        let merge_target = self.st.drag_merge_app.take().or_else(|| self.st.drag_merge_pending.take());
+        let pending_reorder = self.st.drag_reorder_pending.take();
+        self.st.drag_merge_pending = None;
+        self.st.dragging_start = None;
+        self.st.drag_over_folder = None;
+        self.dirty |= topic::VIEW;
+
+        // Folder reordering already happened live during drag.
+        if id.starts_with("folder:") {
+            return;
+        }
+        let cur_folder = self.st.open_start_folder();
+
+        // Windows 11 center-drop folder creation!
+        if let (None, Some(target)) = (cur_folder, merge_target.filter(|t| t != id)) {
+            let id = id.to_string();
+            let base = self.st.pins().to_vec();
+            let mut new_idx = 0usize;
+            self.set(|c| {
+                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                new_idx = smooth_core::start_layout::create_folder_from_pair(&mut c.bar.start_folders, pins, &target, &id);
+            });
+            let monitor = self.screens[n].m.id;
+            self.open_folder(What::Menu(Menu::FolderPop(new_idx)), monitor, rect(x - 26.0, y - 26.0, 52.0, 52.0));
+            return;
+        }
+
+        // Fast side-edge drop before the 115ms timer fired: apply that reorder right now!
+        if let (None, Some((target, after))) = (cur_folder, pending_reorder.filter(|(t, _)| t != id)) {
+            let id = id.to_string();
+            let base = self.st.pins().to_vec();
+            self.set(move |c| {
+                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                let Some(a) = pins.iter().position(|x| x == &id) else { return };
+                let Some(b) = pins.iter().position(|x| x == &target) else { return };
+                let dest = if after {
+                    if a < b {
+                        b
+                    } else {
+                        (b + 1).min(pins.len() - 1)
+                    }
+                } else if a < b {
+                    b.saturating_sub(1)
+                } else {
+                    b
+                };
+                if a != dest {
+                    move_item(pins, a, dest);
+                }
+            });
+            return;
+        }
+
+        match hit {
+            Some((Slot::Pop, _)) if self.shown.folder.is_some() => {
+                // Reordering inside FolderPop already happened live during drag.
+            }
+            Some((Slot::Bar(Island::Pill), place)) => {
+                let act = place.and_then(|p| self.screens[n].spot(Slot::Bar(Island::Pill), p)).map(|(s, _)| s.act.clone());
+                match act {
+                    Some(Act::Open(What::Menu(Menu::FolderPop(target)))) => {
+                        let id = id.to_string();
+                        let mut pruned = false;
+                        self.set(|c| {
+                            let mut dst = target;
+                            if let Some(from) = cur_folder.filter(|f| *f != target) {
+                                pruned = smooth_core::start_layout::remove_app_and_prune(&mut c.bar.start_folders, from, &id);
+                                if pruned && from < dst {
+                                    dst -= 1;
+                                }
+                            }
+                            smooth_core::start_layout::add_app(&mut c.bar.start_folders, dst, &id);
+                        });
+                        if pruned {
+                            self.close_folder();
+                        }
+                    }
+                    Some(Act::Launch(target)) if target != id => {
+                        let id = id.to_string();
+                        let base = self.st.pins().to_vec();
+                        if let Some(from) = cur_folder {
+                            // Pulling an app out of FolderPop onto a pinned app slot in Start.
+                            let mut pruned = false;
+                            self.set(|c| {
+                                pruned = smooth_core::start_layout::remove_app_and_prune(&mut c.bar.start_folders, from, &id);
+                                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                                if let Some(b) = pins.iter().position(|x| x == &target) {
+                                    pins.retain(|p| p != &id);
+                                    pins.insert(b.min(pins.len()), id.clone());
+                                }
+                            });
+                            if pruned {
+                                self.close_folder();
+                            }
+                        } else {
+                            // Quick drop (< 280ms) onto another pinned app without triggering folder merge: reorder cleanly!
+                            self.set(move |c| {
+                                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                                if let (Some(a), Some(b)) = (pins.iter().position(|x| x == &id), pins.iter().position(|x| x == &target)) {
+                                    move_item(pins, a, b);
+                                }
+                            });
+                        }
+                    }
+                    _ => {
+                        // Dropping an app from FolderPop anywhere outside the popup on Start pulls it out into Pinned.
+                        // If it was the last app in the folder, the empty folder deletes itself automatically!
+                        if let Some(from) = cur_folder {
+                            let id = id.to_string();
+                            let base = self.st.pins().to_vec();
+                            let mut pruned = false;
+                            self.set(|c| {
+                                pruned = smooth_core::start_layout::remove_app_and_prune(&mut c.bar.start_folders, from, &id);
+                                let pins = c.bar.start_pins.get_or_insert_with(|| base.clone());
+                                if !pins.iter().any(|p| p == &id) {
+                                    pins.push(id.clone());
+                                }
+                            });
+                            if pruned {
+                                self.close_folder();
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
@@ -697,7 +1018,7 @@ impl App {
         if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if self.shown.menu.is_some() {
+        if self.shown.menu.is_some() || (self.shown.folder.is_some() && self.st.field != Some(Field::StartFolderRename)) {
             return;
         }
         if self.st.field.is_none() {
@@ -729,13 +1050,27 @@ impl App {
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && self.shown.folder.is_none() {
             return;
         }
         let menu = self.shown.menu.is_some();
+        let folder = self.shown.folder.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if matches!(self.grab, Grab::StartApp(..)) => {
+                self.grab = Grab::None;
+                win::capture(None);
+                self.cancel_start_drag();
+                return;
+            }
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if folder && self.st.field == Some(Field::StartFolderRename) => {
+                self.st.start_folder_renaming = None;
+                self.set_field(None);
+                self.dirty |= topic::VIEW;
+                return;
+            }
+            VK_ESCAPE if folder => return self.close_folder(),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -748,11 +1083,45 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    Some(Field::ClipNote | Field::ClipCategory) => {
+                        self.st.clip_cat_adding = false;
+                        self.set_field(Some(Field::Clips));
+                        self.sync_clip_note();
+                        self.dirty |= topic::VIEW;
+                    }
+                    Some(Field::StartFolder) => {
+                        self.st.start_folder_adding = false;
+                        self.set_field(Some(Field::Search));
+                        self.dirty |= topic::VIEW;
+                    }
+                    _ if self.panel() == Some(&What::Start) && self.st.start_tab != StartTab::Pinned => {
+                        self.st.start_tab = StartTab::Pinned;
+                        self.dirty |= topic::VIEW;
+                    }
                     _ => self.close(true),
                 }
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            VK_TAB if self.panel() == Some(&What::Start) && !searching && !menu && !folder && self.st.cfg.search.library_tab => {
+                let list = crate::views::start::tabs(&self.st);
+                if list.len() > 1 {
+                    let cur = list.iter().position(|t| t.2 == self.st.start_tab).unwrap_or(0);
+                    let next = (cur + if shift { list.len() - 1 } else { 1 }) % list.len();
+                    self.st.start_tab = list[next].2.clone();
+                    self.dirty |= topic::VIEW;
+                }
+                return;
+            }
+            k if ctrl && self.panel() == Some(&What::Start) && !searching && !menu && !folder && self.st.cfg.search.library_tab && (b'1' as u16..=b'9' as u16).contains(&k.0) => {
+                let list = crate::views::start::tabs(&self.st);
+                let idx = (k.0 - b'1' as u16) as usize;
+                if let Some((_, _, tab)) = list.get(idx) {
+                    self.st.start_tab = tab.clone();
+                    self.dirty |= topic::VIEW;
+                }
+                return;
+            }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
@@ -807,7 +1176,7 @@ impl App {
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+        let p = self.shown.menu.as_ref().or(self.shown.folder.as_ref()).or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
@@ -977,6 +1346,14 @@ impl App {
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
+            Key::Notifications => {
+                if self.st.cfg.bar.order.contains(&Island::Notifications) {
+                    toggle(self, What::Widget(Island::Notifications));
+                } else {
+                    self.st.tab = Tab::Notes;
+                    toggle(self, What::Home);
+                }
+            }
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
                 // The icons only have places once Quick settings has been painted.
@@ -1122,7 +1499,16 @@ impl App {
             Some((x, y)) => {
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].point(x, y);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                let hit = self.screens[n].hit(&self.st, x, y);
+                let on_bin = matches!(
+                    hit.and_then(|(s, p)| self.screens[n].spot(s, p?)),
+                    Some((spot, _)) if matches!(&spot.act, Act::Url(u) if u == "shell:RecycleBinFolder")
+                );
+                if on_bin != self.recycle_hovered {
+                    self.recycle_hovered = on_bin;
+                    self.poke("sys:recycle", Poke::HoverOpen(on_bin));
+                }
+                let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
@@ -1131,12 +1517,48 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                if self.recycle_hovered {
+                    self.recycle_hovered = false;
+                    self.poke("sys:recycle", Poke::HoverOpen(false));
+                }
+                self.after(Tick::Unhover, 350);
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        if self.recycle_hovered {
+            self.recycle_hovered = false;
+            self.poke("sys:recycle", Poke::HoverOpen(false));
+        }
         if !files.is_empty() {
+            // Dragging files onto the Recycle Bin on the bar moves them safely to the Recycle Bin with a lively gulp animation!
+            let on_bin = self.index(h).is_some_and(|n| {
+                let (cx, cy) = self.pointer();
+                let (x, y) = self.screens[n].point(cx - self.screens[n].m.x, cy - self.screens[n].m.y);
+                matches!(
+                    self.screens[n].hit(&self.st, x, y).and_then(|(s, p)| self.screens[n].spot(s, p?)),
+                    Some((spot, _)) if matches!(&spot.act, Act::Url(u) if u == "shell:RecycleBinFolder")
+                )
+            });
+            if on_bin {
+                let count = files.len();
+                self.recycle_gulped_at = Some(Instant::now());
+                self.poke("sys:recycle", Poke::Gulp);
+                for s in &self.screens {
+                    s.land(Island::Apps, self.motion);
+                }
+                let link = self.link.clone();
+                util::thread("recycle", move || {
+                    if util::recycle_files(&files) {
+                        link.send(crate::jobs::Msg::RecycleBin(util::recycle_bin_count()));
+                    }
+                });
+                self.say(tr("Moved to Recycle Bin"), &count.to_string());
+                self.after(Tick::Unhover, 400);
+                return;
+            }
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));

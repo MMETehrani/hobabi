@@ -30,6 +30,13 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    /// Bytes transferred since the previous sample.
+    pub rx_delta: u64,
+    pub tx_delta: u64,
+    /// Active interface link speed in Mbps (0 if unknown).
+    pub link_mbps: u64,
+    /// Active Windows network adapter description.
+    pub iface: String,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
@@ -70,17 +77,30 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
+        let (rx, tx, link_mbps, iface) = traffic();
         let now = Instant::now();
-        let (mut down, mut up) = (0.0, 0.0);
+        let (mut down, mut up, mut rx_delta, mut tx_delta) = (0.0, 0.0, 0u64, 0u64);
         if let Some((r0, t0, at)) = self.net {
             let s = (now - at).as_secs_f64().max(0.001);
-            (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
+            rx_delta = rx.saturating_sub(r0);
+            tx_delta = tx.saturating_sub(t0);
+            (down, up) = (rx_delta as f64 / s, tx_delta as f64 / s);
         }
         self.net = Some((rx, tx, now));
         let mut disks = disks();
         self.activity(&mut disks);
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
+        Stats {
+            cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
+            mem_used: m.ullTotalPhys - m.ullAvailPhys,
+            mem_total: m.ullTotalPhys,
+            disks,
+            down,
+            up,
+            rx_delta,
+            tx_delta,
+            link_mbps,
+            iface,
+        }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -144,18 +164,20 @@ impl Sampler {
     }
 }
 
-fn traffic() -> (u64, u64) {
+fn traffic() -> (u64, u64, u64, String) {
     unsafe {
         // Only the interface that leads to the internet; virtual ones would count twice.
         let mut i = 0u32;
         if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 {
-            return (0, 0);
+            return (0, 0, 0, String::new());
         }
         let mut row = MIB_IF_ROW2 { InterfaceIndex: i, ..Default::default() };
         if GetIfEntry2(&mut row).is_err() {
-            return (0, 0);
+            return (0, 0, 0, String::new());
         }
-        (row.InOctets, row.OutOctets)
+        let mbps = row.ReceiveLinkSpeed / 1_000_000;
+        let iface = crate::util::text(&row.Description);
+        (row.InOctets, row.OutOctets, mbps, iface)
     }
 }
 

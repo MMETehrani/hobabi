@@ -68,6 +68,7 @@ pub enum Tick {
     Rescan,
     Weather,
     Calendars,
+    Google,
     Github,
     Limits,
     Agents,
@@ -83,6 +84,10 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Hovering a dragged Start app over the center of another app blooms the folder-creation preview.
+    FolderMerge,
+    /// Hovering a dragged Start app near the side edge of another app slides icons smoothly into the new order.
+    StartReorder,
 }
 
 struct TrayMenu {
@@ -107,6 +112,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub net_usage: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -160,6 +166,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// Calendar events already notified: `(title, start, is_start_alert)`.
+    alerted_events: std::collections::HashSet<(String, i64, bool)>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -219,6 +227,12 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Last known Recycle Bin item count (for live gulp/empty reaction when files are deleted in Explorer).
+    pub recycle_count: i64,
+    pub recycle_gulped_at: Option<Instant>,
+    pub recycle_hovered: bool,
+    /// Snapshot of Start folders & pins before a live drag begins, restored if the user cancels (drops outside Start or hits Esc).
+    pub drag_backup: Option<(Vec<smooth_core::config::StartFolder>, Option<Vec<String>>)>,
     quit: bool,
 }
 
@@ -238,13 +252,17 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
+        st.downloads_dir = util::downloads_dir();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.net_usage = store::load(&file("net.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.agy_ready = crate::install::agy_ready();
         st.autostart = crate::install::autostart();
+        st.google_connected = os::google::is_connected();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -255,6 +273,10 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        let recycle_count = util::recycle_bin_count();
+        if !run.hands_off {
+            util::watch_recycle_bin(link.post(Msg::RecycleBin));
+        }
         let mut a = App {
             gfx,
             st,
@@ -272,6 +294,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            alerted_events: Default::default(),
             agents_at: None,
             hover: None,
             pointer: None,
@@ -309,6 +332,10 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            recycle_count,
+            recycle_gulped_at: None,
+            recycle_hovered: false,
+            drag_backup: None,
             quit: false,
         };
         a.tidy();
@@ -324,7 +351,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Google, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -513,9 +540,13 @@ impl App {
         match t {
             Tick::Minute => {
                 self.st.now = util::local_now();
-                self.dirty |= topic::CLOCK | topic::AGENDA;
+                self.dirty |= topic::CLOCK | topic::AGENDA | topic::PILL;
                 self.power();
+                if self.visible && self.st.net.bluetooth == Some(true) {
+                    let _ = self.to.net.send(net::Cmd::BluetoothRefresh);
+                }
                 self.screen_time();
+                self.check_event_alerts();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -580,6 +611,17 @@ impl App {
                 }
             }
             Tick::Hop => self.hop(),
+            Tick::FolderMerge => {
+                if let Some(target) = self.st.drag_merge_pending.clone() {
+                    if self.st.drag_merge_app.as_deref() != Some(target.as_str()) {
+                        self.st.drag_merge_app = Some(target);
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
+            Tick::StartReorder => {
+                self.apply_pending_start_reorder();
+            }
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
                 self.apps_at = None;
@@ -617,6 +659,12 @@ impl App {
                 if !urls.is_empty() {
                     jobs::calendars(&self.link, urls);
                     self.after(Tick::Calendars, 30 * 60_000);
+                }
+            }
+            Tick::Google => {
+                if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
+                    jobs::google_sync(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone());
+                    self.after(Tick::Google, 15 * 60_000);
                 }
             }
             Tick::Github => {
@@ -910,9 +958,17 @@ impl App {
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
                 }
+                let save_net = s.rx_delta > 0 || s.tx_delta > 0;
+                if save_net {
+                    st.net_usage.add(util::now(), s.rx_delta, s.tx_delta);
+                }
                 st.stats = s;
                 if let Some(t) = top {
                     st.top = t;
+                }
+                if save_net {
+                    self.unsaved.net_usage = true;
+                    self.after(Tick::Save, 60_000);
                 }
                 self.dirty |= topic::STATS;
             }
@@ -1007,6 +1063,32 @@ impl App {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
+            Msg::GoogleAuth(res) => match res {
+                Ok(()) => {
+                    st.google_connected = true;
+                    self.say("Google", tr("Connected"));
+                    self.later(Tick::Google, 0);
+                    self.dirty |= topic::VIEW | topic::AGENDA | topic::LISTS;
+                }
+                Err(e) => self.say(tr("That did not work"), &e),
+            },
+            Msg::GoogleSync(res) => {
+                if let Ok((events, lists, tasks)) = res {
+                    st.google_events = events;
+                    st.google_lists = lists;
+                    if let Some(cur) = &st.google_list {
+                        if !st.google_lists.iter().any(|l| &l.id == cur) {
+                            st.google_list = None;
+                        }
+                    }
+                    st.google_tasks = tasks;
+                    self.check_event_alerts();
+                    self.dirty |= topic::AGENDA | topic::LISTS | topic::PILL | topic::VIEW;
+                }
+            }
+            Msg::ImportStartLayout(path) => {
+                self.import_start_layout(&path);
+            }
             Msg::Github(v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
@@ -1063,6 +1145,26 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::RecycleBin(count) => {
+                let prev = std::mem::replace(&mut self.recycle_count, count);
+                let empty_changed = (prev == 0) != (count == 0);
+                if empty_changed {
+                    self.st.icons.borrow_mut().remove("::{645FF040-5081-101B-9F08-00AA002F954E}");
+                    self.dirty |= topic::ICONS | topic::APPS;
+                }
+                if self.st.cfg.bar.recycle_bin {
+                    let recently_gulped = self.recycle_gulped_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
+                    if count > prev && !recently_gulped {
+                        self.recycle_gulped_at = Some(Instant::now());
+                        self.poke("sys:recycle", Poke::Gulp);
+                        for s in &self.screens {
+                            s.land(Island::Apps, self.motion);
+                        }
+                    } else if count == 0 && prev > 0 {
+                        self.poke("sys:recycle", Poke::Dip);
+                    }
+                }
+            }
         }
     }
 
@@ -1340,7 +1442,7 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            let busy = self.shown.panel.is_some() || self.shown.folder.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
             } else {
@@ -1366,7 +1468,7 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id) || self.shown.folder.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -1466,6 +1568,7 @@ impl App {
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         self.clear_tray_menu();
         self.close_menu();
+        self.close_folder();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
@@ -1533,6 +1636,9 @@ impl App {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.start_tab = StartTab::Pinned;
+                self.st.start_folder_adding = false;
+                self.st.popup_folder = None;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
@@ -1543,6 +1649,7 @@ impl App {
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                self.st.selected_event = None;
             }
             What::Quick(q) => {
                 self.st.mode = power::mode();
@@ -1572,11 +1679,18 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                    (Field::GoogleClientId, &c.feeds.google_client_id),
+                    (Field::GoogleClientSecret, &c.feeds.google_client_secret),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.agy_ready = crate::install::agy_ready();
             }
             _ => {}
         }
@@ -1585,6 +1699,7 @@ impl App {
     pub fn close(&mut self, back: bool) {
         self.clear_tray_menu();
         self.close_menu();
+        self.close_folder();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();
@@ -1609,6 +1724,36 @@ impl App {
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
     }
+    pub fn close_folder(&mut self) {
+        if self.shown.folder.take().is_some() {
+            self.st.popup_folder = None;
+            if self.st.start_folder_renaming.take().is_some() && self.st.field == Some(Field::StartFolderRename) {
+                self.set_field(self.panel().filter(|w| **w == What::Start).map(|_| Field::Search));
+            }
+            self.focus = None;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn open_folder(&mut self, what: What, monitor: isize, from: Rect) {
+        self.close_menu();
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.focus = None;
+        self.st.popup_folder = match &what {
+            What::Menu(Menu::FolderPop(idx)) => Some(*idx),
+            _ => None,
+        };
+        self.shown.folder = Some(Panel { what, monitor, from });
+        self.dirty |= topic::VIEW;
+        if !self.run.hands_off {
+            if let Some(h) = self.screen(monitor).map(|s| s.input) {
+                if wins::foreground() != h {
+                    self.before = wins::foreground();
+                    win::focus(h);
+                }
+            }
+        }
+    }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
             self.focus = None;
@@ -1616,11 +1761,14 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.open_menu_from(what, monitor, rect(x, y, 0.0, 0.0));
+    }
+    pub fn open_menu_from(&mut self, what: What, monitor: isize, from: Rect) {
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
-        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.shown.menu = Some(Panel { what, monitor, from });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
@@ -1633,7 +1781,7 @@ impl App {
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(Quick::Main)))))
     }
 
     // Things that happen to the user.
@@ -1689,10 +1837,89 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n =
+            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, picture: None, actions: vec![], link: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
+    }
+    /// Import Start folders and pinned apps from a JSON layout file.
+    pub fn import_start_layout(&mut self, path: &str) -> bool {
+        let path = path.trim().trim_matches('"');
+        if path.is_empty() {
+            return false;
+        }
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            self.say(tr("There is no such file"), path);
+            return false;
+        };
+        let apps: Vec<(&str, &str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.name.as_str(), a.target.as_str())).collect();
+        if let Some(imported) = smooth_core::start_layout::import_json(&raw, &apps) {
+            let fc = imported.folders.len();
+            let pc = imported.pins.len();
+            self.set(|c| {
+                if !imported.folders.is_empty() {
+                    c.bar.start_folders = imported.folders;
+                }
+                if !imported.pins.is_empty() {
+                    c.bar.start_pins = Some(imported.pins);
+                }
+            });
+            self.say(tr("Start layout imported"), &format!("{fc} · {pc}"));
+            true
+        } else {
+            self.say(tr("That did not work"), path);
+            false
+        }
+    }
+
+    /// Notify in the pill 10 minutes before and at the start of upcoming calendar events.
+    fn check_event_alerts(&mut self) {
+        if !self.st.cfg.home.event_alerts || self.quiet() {
+            return;
+        }
+        let now = self.st.now;
+        self.alerted_events.retain(|(_, start, _)| *start >= now - 86_400);
+        let candidates: Vec<(String, i64, String, String)> = self
+            .st
+            .events
+            .iter()
+            .chain(self.st.google_events.iter())
+            .filter(|e| !e.all_day)
+            .map(|e| (e.title.clone(), e.start, e.place.clone(), e.link.clone()))
+            .chain(self.st.own.iter().filter(|e| smooth_core::date::minutes(e.start) > 0).map(|e| (e.title.clone(), e.start, String::new(), String::new())))
+            .collect();
+        for (title, start, place, link) in candidates {
+            let diff = start - now;
+            let (is_start, label) = if (-120..=0).contains(&diff) {
+                (true, tr("Starting now").to_string())
+            } else if (1..=600).contains(&diff) {
+                let m = ((diff + 59) / 60).max(1);
+                (false, format!("{} {m} min", tr("Starts in")))
+            } else {
+                continue;
+            };
+            if self.alerted_events.insert((title.clone(), start, is_start)) {
+                let body = if place.is_empty() { label } else { format!("{label} · {place}") };
+                let has_link = !link.is_empty();
+                let n = notify::Note {
+                    id: 0,
+                    app: tr("Calendar").into(),
+                    aumid: String::new(),
+                    title: title.clone(),
+                    body: body.clone(),
+                    at: util::now(),
+                    face: None,
+                    picture: None,
+                    actions: vec![],
+                    link: has_link.then_some(link),
+                };
+                self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds.max(8) as u64), to: if has_link { To::Sender } else { To::Home } });
+                crate::uia::announce(self, &format!("{title} {body}"));
+                self.dirty |= topic::NOTES | topic::PILL;
+                break;
+            }
+        }
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
@@ -1771,7 +1998,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, picture: None, actions: vec![], link: None });
                 }
             }
         }
@@ -2010,6 +2237,9 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        if u.net_usage {
+            ok &= store::save(&file("net.json"), &st.net_usage).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.

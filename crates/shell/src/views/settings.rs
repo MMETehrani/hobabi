@@ -173,6 +173,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
+        Island::Notifications => tr("Notifications"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),
@@ -194,7 +195,10 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
-            l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.pick(tr("Calendar"), "", picks!(cfg.general.calendar, general.calendar; tr("Jalali") => Calendar::Jalali, tr("Dual") => Calendar::Dual, tr("Gregorian") => Calendar::Gregorian));
+            if cfg.general.calendar == Calendar::Gregorian {
+                l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            }
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
@@ -266,6 +270,16 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+            if cfg.bar.magnify {
+                if let Some(q) = l.row(tr("Magnification"), tr("How strongly and widely icons grow under the pointer"), 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                    l.ui.slider(r, cfg.bar.magnify_strength, None, tr("Magnification"), Slide::Magnify);
+                }
+            }
+            l.toggle(tr("Expand on desktop"), tr("Makes the apps dock larger when all windows are minimized"), cfg.bar.desktop_expand, |c| c.bar.desktop_expand ^= true);
+            l.toggle(tr("Show recent apps"), tr("Suggests up to 3 recently used unpinned apps on the bar"), cfg.bar.recent_apps, |c| c.bar.recent_apps ^= true);
+            l.toggle(tr("Show Recycle Bin"), tr("Adds a Recycle Bin button at the end of the apps island"), cfg.bar.recycle_bin, |c| c.bar.recycle_bin ^= true);
+            l.toggle(tr("Show Downloads folder"), tr("Adds a Downloads folder button next to the Recycle Bin"), cfg.bar.downloads_folder, |c| c.bar.downloads_folder ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
@@ -280,6 +294,11 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            if cfg.home.calendar {
+                l.toggle(tr("Show calendar as a tab"), tr("Keep calendar in its own spacious tab alongside To do"), cfg.home.calendar_tab, |c| c.home.calendar_tab ^= true);
+                l.toggle(tr("Timeline view"), tr("Show day events on an hourly timeline"), cfg.home.timeline, |c| c.home.timeline ^= true);
+                l.toggle(tr("Event reminders"), tr("Notify in the pill before and when calendar events start"), cfg.home.event_alerts, |c| c.home.event_alerts ^= true);
+            }
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -292,8 +311,29 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
+            l.pick(tr("Columns"), "", picks!(cfg.search.start_cols, search.start_cols; "6" => 6, "7" => 7, "8" => 8, "9" => 9, "10" => 10));
+            l.pick(tr("Folder popup columns"), "", picks!(cfg.search.folder_popup_cols, search.folder_popup_cols; "3" => 3, "4" => 4, "5" => 5, "6" => 6));
+            l.pick(
+                tr("Icon size"),
+                "",
+                picks!(cfg.search.start_icon_size, search.start_icon_size; tr("Compact") => StartIconSize::Compact, tr("Normal") => StartIconSize::Normal, tr("Large") => StartIconSize::Large),
+            );
+            l.toggle(tr("App Library tab"), tr("Show the categorized App Library alongside Pinned (switch with Tab)"), cfg.search.library_tab, |c| c.search.library_tab ^= true);
+            l.toggle(tr("Show most used apps"), tr("Highlights your most-used apps below Pinned"), cfg.search.most_used, |c| c.search.most_used ^= true);
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.button(tr("Import layout"), tr("JSON file with folders and pinned apps"), tr("Choose file…"), Act::ChooseStartLayout);
+            if cfg.search.library_tab {
+                l.section(tr("Categories"));
+                let metas: Vec<smooth_core::categories::AppMeta<'_>> = st.apps.iter().map(|a| smooth_core::categories::AppMeta { id: &a.id, name: &a.name, target: &a.target }).collect();
+                let counts = smooth_core::categories::counts(&metas, &cfg.search.app_categories);
+                for &cat in smooth_core::categories::ALL {
+                    let on = !cfg.search.hidden_categories.iter().any(|h| h.eq_ignore_ascii_case(cat));
+                    let n = counts.get(cat).copied().unwrap_or(0);
+                    let sub = if n == 0 { String::new() } else { format!("{n}") };
+                    l.switch(&crate::views::start::category_label(cat), &sub, on, Act::StartCategoryToggle(cat.into()));
+                }
+            }
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -337,6 +377,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + 1…9", tr("Open or switch to an app on the bar")),
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),
+                ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
                 ("Alt + Tab", tr("Switch windows")),
@@ -362,6 +403,11 @@ fn rows(l: &mut List, p: Page) {
                 None => {
                     l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
                 }
+            }
+            if st.agy_ready {
+                l.row("Antigravity", tr("Connected: limits update while you use it"), 0.0);
+            } else {
+                l.button("Antigravity", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::AgySetup);
             }
             if st.claude_ready {
                 l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
@@ -434,6 +480,15 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.section("Google");
+            l.field(tr("Client ID"), tr("Desktop OAuth Client ID from Google Cloud Console"), Field::GoogleClientId, "….apps.googleusercontent.com");
+            l.field(tr("Client Secret"), tr("Optional for Desktop OAuth clients"), Field::GoogleClientSecret, "GOCSPX-…");
+            if st.google_connected {
+                l.button(tr("Google Calendar & Tasks"), tr("Synced automatically every 15 minutes"), tr("Sync now"), Act::GoogleSync);
+                l.button(tr("Disconnect Google"), tr("Removes the encrypted token from this PC"), tr("Disconnect"), Act::GoogleDisconnect);
+            } else {
+                l.button(tr("Google Calendar & Tasks"), tr("Read and add events and sync To do with Google Tasks"), tr("Connect"), Act::GoogleConnect);
+            }
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }

@@ -158,6 +158,65 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// What Antigravity CLI (`agy`) passes to a `statusLine` command on stdin.
+/// Official schema: `{"quota": {"gemini-weekly": {"remaining_fraction": 0.9378, "reset_time": "...", "reset_in_seconds": 560580}, ...}}`.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let parse_win = |bucket: &str, w: &Value| -> Option<Window> {
+        if w.get("disabled").and_then(Value::as_bool) == Some(true) {
+            return None;
+        }
+        let used = num(w, &["remaining_fraction", "remainingFraction"])
+            .map(|f| (1.0 - f) * 100.0)
+            .or_else(|| num(w, &["used_percentage", "used_percent", "usedPercent", "used"]))
+            .or_else(|| num(w, &["remaining_percentage", "remaining_percent", "remainingPercent", "remaining"]).map(|r| 100.0 - r))?
+            .clamp(0.0, 100.0) as f32;
+        let reset_in = num(w, &["reset_in_seconds", "resets_in_seconds", "resetInSeconds"]).map(secs);
+        let resets_at = w
+            .get("reset_time")
+            .or_else(|| w.get("resetTime"))
+            .or_else(|| w.get("resets_at"))
+            .or_else(|| w.get("resetsAt"))
+            .or_else(|| w.get("reset_at"))
+            .or_else(|| w.get("resetAt"))
+            .and_then(moment)
+            .or_else(|| reset_in.map(|s| seen + s))
+            .unwrap_or(0);
+        let b = bucket.to_ascii_lowercase();
+        let weekly = b.contains("week")
+            || b.contains("7d")
+            || b.contains("secondary")
+            || (!b.contains("5h") && !b.contains("five") && !b.contains("hour") && !b.contains("session") && reset_in.is_some_and(|s| s > 6 * 3600));
+        let len = num(w, &["window_minutes", "windowDurationMins", "minutes"]).map(|m| length(Some(m))).unwrap_or(if weekly { 7 * DAY } else { 5 * 3600 });
+        // Leave primary Gemini buckets unlabelled so `Plan::main` uses them for the bar ring
+        // and Smooth's widget automatically names them Session (5h) / Week (7d).
+        let label = if b.is_empty() || b.starts_with("gemini") || matches!(b.as_str(), "five_hour" | "fivehour" | "session" | "primary" | "seven_day" | "sevenday" | "weekly" | "secondary") {
+            String::new()
+        } else {
+            let group = b.split(['-', '_']).next().unwrap_or(&b);
+            let group = if group == "claude" || group == "gpt" { "Claude / GPT".to_string() } else { crate::i18n::capital(group) };
+            format!("{group} ({})", if weekly { "7d" } else { "5h" })
+        };
+        Some(Window { label, used, resets_at, length: len })
+    };
+    let mut windows = vec![];
+    if let Some(obj) = v.get("quota").or_else(|| v.get("quotas")).or_else(|| v.get("rate_limits")).and_then(Value::as_object) {
+        for (k, val) in obj {
+            if val.is_object() {
+                if let Some(w) = parse_win(k, val) {
+                    windows.push(w);
+                }
+            }
+        }
+    }
+    windows.sort_by(|a, b| a.label.is_empty().cmp(&b.label.is_empty()).reverse().then(a.length.cmp(&b.length)).then(a.label.cmp(&b.label)));
+    let name = match v.get("plan_tier").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        Some(tier) => format!("Antigravity {tier}"),
+        None => "Antigravity".into(),
+    };
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name, maker: "Antigravity".into(), windows, seen, spare: 0 })
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
@@ -261,6 +320,30 @@ mod tests {
         assert_eq!(p.windows, [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]);
         assert_eq!(claude(r#"{"rate_limits":{}}"#, 0), None);
         assert_eq!(claude("nope", 0), None);
+    }
+    #[test]
+    fn reads_antigravity() {
+        let p = antigravity(
+            r#"{
+                "product": "antigravity",
+                "plan_tier": "Pro",
+                "quota": {
+                    "gemini-weekly": {"remaining_fraction": 0.9797, "reset_time": "1970-01-08T00:00:00Z", "reset_in_seconds": 604800},
+                    "gemini-five-hour": {"remaining_fraction": 0.9489, "reset_time": "1970-01-01T05:00:00Z", "reset_in_seconds": 18000},
+                    "claude-weekly": {"remaining_fraction": 0.8, "reset_in_seconds": 500000}
+                }
+            }"#,
+            100,
+        )
+        .unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str()), ("antigravity", "Antigravity Pro"));
+        assert_eq!(p.windows.len(), 3);
+        assert_eq!((p.windows[0].label.as_str(), p.windows[0].length, p.windows[0].resets_at), ("", 18000, 18000));
+        assert!((p.windows[0].used - 5.11).abs() < 0.01);
+        assert_eq!((p.windows[1].label.as_str(), p.windows[1].length, p.windows[1].resets_at), ("", 7 * DAY, 7 * DAY));
+        assert!((p.windows[1].used - 2.03).abs() < 0.01);
+        assert_eq!((p.windows[2].label.as_str(), p.windows[2].length, p.windows[2].resets_at), ("Claude / GPT (7d)", 7 * DAY, 500100));
+        assert_eq!(antigravity("{}", 0), None);
     }
     #[test]
     fn reads_the_last_codex_line() {

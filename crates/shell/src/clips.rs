@@ -140,13 +140,25 @@ impl App {
     pub fn list_clips(&mut self) {
         let st = &mut self.st;
         let on = st.clips.get(st.selected).copied();
-        st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+        st.clips = st.stash.find_in(st.draft(Field::Clips), st.sort, st.clip_cat.as_deref());
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
+        self.sync_clip_note();
         self.dirty |= topic::LISTS;
+    }
+    /// Keep the inline note field in sync with the currently selected clipboard item.
+    pub fn sync_clip_note(&mut self) {
+        if self.st.field == Some(Field::ClipNote) {
+            return;
+        }
+        let note = self.st.clips.get(self.st.selected).and_then(|id| self.st.stash.get(*id)).and_then(|i| i.note.as_deref()).unwrap_or("");
+        self.st.drafts.insert(Field::ClipNote, TextBox::new(note));
     }
     pub fn open_clips(&mut self) {
         self.st.drafts.insert(Field::Clips, TextBox::default());
+        self.st.drafts.insert(Field::ClipCategory, TextBox::default());
+        self.st.clip_cat = None;
+        self.st.clip_cat_adding = false;
         self.st.now = util::local_now();
         self.sort_clips(Sort::All);
         self.set_field(Some(Field::Clips));
@@ -160,24 +172,29 @@ impl App {
         self.st.clips.clear();
         self.list_clips();
         self.st.selected = self.st.newest();
+        self.sync_clip_note();
         self.reveal = true;
         self.dirty |= topic::VIEW;
     }
     /// The pointer has moved: what it is on is selected.
     pub fn point_clip(&mut self) {
-        if self.panel() != Some(&What::Clips) || self.shown.menu.is_some() {
+        if self.panel() != Some(&What::Clips) || self.shown.menu.is_some() || self.st.field == Some(Field::ClipNote) {
             return;
         }
         let Some((h, slot, Some(place @ Place::Body(_)))) = self.hover else { return };
         let Some(Act::Paste(id)) = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)).map(|(s, _)| s.act.clone()) else { return };
         if let Some(i) = self.st.clips.iter().position(|c| *c == id).filter(|i| *i != self.st.selected) {
             self.st.selected = i;
+            self.sync_clip_note();
             self.dirty |= topic::VIEW;
         }
     }
     /// The keyboard in the list; `false` when the key means nothing there.
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
         if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
+            return false;
+        }
+        if matches!(self.st.field, Some(Field::ClipNote | Field::ClipCategory)) {
             return false;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
@@ -218,6 +235,7 @@ impl App {
             }
         };
         self.st.selected = to;
+        self.sync_clip_note();
         self.reveal = true;
         self.dirty |= topic::VIEW;
         true

@@ -1,15 +1,36 @@
 //! English is the source language; the key is the English text itself.
+use crate::date::{persian_digits, Date, JalaliDate};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-static POLISH: AtomicBool = AtomicBool::new(false);
+/// UI language; structured so `fa.txt` can be added alongside `pl.txt` later.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UiLang {
+    #[default]
+    En = 0,
+    Pl = 1,
+    Fa = 2,
+}
 
+static LANG: AtomicU8 = AtomicU8::new(UiLang::En as u8);
+
+pub fn set_lang(lang: UiLang) {
+    LANG.store(lang as u8, Ordering::Relaxed);
+}
+pub fn lang() -> UiLang {
+    match LANG.load(Ordering::Relaxed) {
+        1 => UiLang::Pl,
+        2 => UiLang::Fa,
+        _ => UiLang::En,
+    }
+}
 pub fn set_polish(on: bool) {
-    POLISH.store(on, Ordering::Relaxed);
+    set_lang(if on { UiLang::Pl } else { UiLang::En });
 }
 pub fn polish() -> bool {
-    POLISH.load(Ordering::Relaxed)
+    lang() == UiLang::Pl
 }
 
 fn table() -> &'static HashMap<&'static str, &'static str> {
@@ -18,10 +39,9 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
 }
 
 pub fn tr(en: &'static str) -> &'static str {
-    if polish() {
-        table().get(en).copied().unwrap_or(en)
-    } else {
-        en
+    match lang() {
+        UiLang::Pl => table().get(en).copied().unwrap_or(en),
+        UiLang::En | UiLang::Fa => en,
     }
 }
 pub fn known(en: &str) -> bool {
@@ -50,6 +70,33 @@ const MONTHS_PL_NOM: [&str; 12] = ["Styczeń", "Luty", "Marzec", "Kwiecień", "M
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const DAYS_PL: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
 const SHORT_PL: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
+const MONTHS_FA: [&str; 12] = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
+const DAYS_FA: [&str; 7] = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"];
+const SHORT_FA: [&str; 7] = ["د", "س", "چ", "پ", "ج", "ش", "ی"];
+
+pub fn jalali_month(m: u8) -> &'static str {
+    MONTHS_FA[(m.max(1) as usize - 1) % 12]
+}
+pub fn jalali_weekday(w: usize) -> &'static str {
+    DAYS_FA[w % 7]
+}
+pub fn jalali_weekday_short(w: usize) -> &'static str {
+    SHORT_FA[w % 7]
+}
+/// `جمعه ۴ دی`
+pub fn jalali_short_date(d: Date) -> String {
+    let j = JalaliDate::from_gregorian(d);
+    format!("{} {} {}", jalali_weekday(d.weekday()), persian_digits(&j.d.to_string()), jalali_month(j.m))
+}
+/// `جمعه، ۴ دی ۱۴۰۵`
+pub fn jalali_long_date(d: Date) -> String {
+    let j = JalaliDate::from_gregorian(d);
+    format!("{}، {} {} {}", jalali_weekday(d.weekday()), persian_digits(&j.d.to_string()), jalali_month(j.m), persian_digits(&j.y.to_string()))
+}
+/// `دی ۱۴۰۵`
+pub fn jalali_month_title(j: JalaliDate) -> String {
+    format!("{} {}", jalali_month(j.m), persian_digits(&j.y.to_string()))
+}
 
 pub fn weekday(w: usize) -> &'static str {
     if polish() {
@@ -102,5 +149,8 @@ mod tests {
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "czwartek, 24 grudnia");
         set_polish(false);
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+        assert_eq!(jalali_long_date(crate::date::Date::new(2026, 12, 25)), "جمعه، ۴ دی ۱۴۰۵");
+        assert_eq!(jalali_short_date(crate::date::Date::new(2026, 12, 25)), "جمعه ۴ دی");
+        assert_eq!(jalali_long_date(crate::date::Date::new(2026, 3, 21)), "شنبه، ۱ فروردین ۱۴۰۵");
     }
 }

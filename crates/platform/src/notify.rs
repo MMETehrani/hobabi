@@ -1,7 +1,7 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{actions, face, lines, link, picture, Face, NoteAction};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::path::Path;
@@ -21,6 +21,10 @@ pub struct Note {
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
+    /// Inline or hero picture attached to the notification, if any.
+    pub picture: Option<String>,
+    /// Action buttons declared in the notification XML.
+    pub actions: Vec<NoteAction>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
 }
@@ -59,6 +63,8 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             body: lines.join("\n"),
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
+            picture: picture(&xml),
+            actions: actions(&xml),
             link: link(&xml),
         });
     }
@@ -86,6 +92,8 @@ fn ask(n: &UserNotification) -> Result<Note> {
         body: lines.join("\n"),
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
+        picture: None,
+        actions: vec![],
         link: None,
     })
 }
@@ -105,7 +113,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         loop {
             // The change event only works for packaged apps, so look every now and then.
             // One look costs well under a millisecond when nothing changed.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(Duration::from_millis(300)) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                 }
@@ -125,14 +133,14 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
-                None if late < 5 => {
+                None if late < 2 => {
                     late += 1;
                     continue;
                 }
                 None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
+            late = if now.len() < ids.len() && late < 2 { late + 1 } else { 0 };
             looked = if late == 0 { ids } else { vec![] };
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));

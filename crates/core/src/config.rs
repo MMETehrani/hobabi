@@ -54,10 +54,32 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
+choice!(Calendar { Jalali, Gregorian, Dual });
+impl Calendar {
+    pub fn is_jalali(self) -> bool {
+        matches!(self, Calendar::Jalali | Calendar::Dual)
+    }
+    pub fn is_dual(self) -> bool {
+        self == Calendar::Dual
+    }
+}
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
+choice!(StartIconSize { Normal, Compact, Large });
+choice!(StartLayout { Sidebar, TopTabs });
+choice!(MagnifyLevel { Normal, Subtle, Strong });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+impl MagnifyLevel {
+    pub fn factor(self) -> f32 {
+        match self {
+            MagnifyLevel::Subtle => 1.18,
+            MagnifyLevel::Normal => 1.38,
+            MagnifyLevel::Strong => 1.58,
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -96,6 +118,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    Notifications,
     Memory,
     Cpu,
     Disk,
@@ -108,8 +131,21 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Notifications,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -144,6 +180,7 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    pub calendar: Calendar,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -166,6 +203,13 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartFolder {
+    pub name: String,
+    #[serde(default)]
+    pub apps: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -182,19 +226,31 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    pub magnify_level: MagnifyLevel,
+    /// Continuous magnification strength (0.0 = subtle, 1.0 = strong macOS-style wave).
+    pub magnify_strength: f32,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub desktop_expand: bool,
+    pub recycle_bin: bool,
+    pub downloads_folder: bool,
+    pub recent_apps: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_folders: Vec<StartFolder>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
 
 impl Bar {
+    pub const ICON_SIZE_MIN: f32 = 16.0;
+    pub const ICON_SIZE_MAX: f32 = 32.0;
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -208,11 +264,6 @@ impl Bar {
     }
 }
 
-impl Bar {
-    pub const ICON_SIZE_MIN: f32 = 16.0;
-    pub const ICON_SIZE_MAX: f32 = 32.0;
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Home {
@@ -222,6 +273,9 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    pub calendar_tab: bool,
+    pub timeline: bool,
+    pub event_alerts: bool,
     pub focus_minutes: i64,
 }
 
@@ -240,6 +294,28 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Columns in Start pinned & all-apps grids (6–10).
+    pub start_cols: u8,
+    /// Columns inside Start folder & Library category popups (3–6).
+    pub folder_popup_cols: u8,
+    pub start_icon_size: StartIconSize,
+    pub start_layout: StartLayout,
+    /// Show category/folder tabs in Start.
+    pub start_tabs: bool,
+    /// Automatically categorize installed apps into Start tabs and App Library.
+    pub auto_categories: bool,
+    /// Show the App Library card tab inside Start.
+    pub library_tab: bool,
+    /// Show the Most Used apps section on Tab 1 of Start.
+    pub most_used: bool,
+    /// Show quick-action shortcut pills below the Start search box.
+    pub quick_actions: bool,
+    /// Auto-category names hidden from Start tabs and App Library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_categories: Vec<String>,
+    /// User overrides mapping `app_id -> category_name`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub app_categories: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -268,6 +344,10 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub google_client_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub google_client_secret: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -298,6 +378,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            calendar: Calendar::Jalali,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
@@ -324,7 +405,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Notifications, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -332,20 +413,38 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            magnify_level: MagnifyLevel::Normal,
+            magnify_strength: 0.45,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            desktop_expand: false,
+            recycle_bin: false,
+            downloads_folder: false,
+            recent_apps: false,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            start_folders: vec![],
             tray_pins: vec![],
         }
     }
 }
+impl Bar {
+    /// Maximum icon scale under the pointer (1.15x – 2.00x, matching macOS Dock range).
+    pub fn magnify_factor(&self) -> f32 {
+        1.15 + 0.85 * self.magnify_strength.clamp(0.0, 1.0)
+    }
+    /// Horizontal cosine-bell wave radius in logical pixels (110 – 185, covering ~5–7 icons).
+    pub fn magnify_reach(&self) -> f32 {
+        110.0 + 75.0 * self.magnify_strength.clamp(0.0, 1.0)
+    }
+}
+
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, calendar_tab: true, timeline: false, event_alerts: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -355,7 +454,23 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self {
+            engine: Engine::Google,
+            files: true,
+            recent: true,
+            all_apps: true,
+            start_cols: 8,
+            folder_popup_cols: 4,
+            start_icon_size: StartIconSize::Normal,
+            start_layout: StartLayout::Sidebar,
+            start_tabs: true,
+            auto_categories: true,
+            library_tab: true,
+            most_used: true,
+            quick_actions: true,
+            hidden_categories: vec![],
+            app_categories: BTreeMap::new(),
+        }
     }
 }
 impl Default for Alerts {
@@ -370,7 +485,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, google_client_id: String::new(), google_client_secret: String::new() }
     }
 }
 
@@ -432,12 +547,14 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.magnify_strength = if self.bar.magnify_strength.is_finite() { self.bar.magnify_strength.clamp(0.0, 1.0) } else { 0.45 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.search.start_cols = self.search.start_cols.clamp(6, 10);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };

@@ -6,10 +6,11 @@ use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::google::{GoogleTask, GoogleTaskList};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
+use smooth_core::store::{NetUsage, OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
@@ -19,6 +20,14 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// How a featured calendar event in the Pill relates to right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PillEventKind {
+    Ongoing,
+    NextToday,
+    AllDayToday,
+}
 
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,12 +70,21 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartAppCategories(String),
+    StartFolder(usize),
+    StartCategory(String),
+    /// Bubbly floating popup showing all apps in a Start folder.
+    FolderPop(usize),
+    /// Bubbly floating popup showing all apps in an App Library category.
+    CategoryPop(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
     Bar,
     Power,
     Stash(u64),
+    ClipCategory(String),
+    RecycleBin,
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
 }
@@ -92,9 +110,17 @@ impl Page {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
+    Calendar,
     Stash,
     Todo,
     Notes,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum StartTab {
+    #[default]
+    Pinned,
+    Library,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -114,6 +140,17 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Note on the selected clipboard item.
+    ClipNote,
+    /// Inline input for adding a new clipboard category.
+    ClipCategory,
+    /// Inline input for creating a new Start folder.
+    StartFolder,
+    /// Inline input for renaming a Start folder inside `FolderPop`.
+    StartFolderRename,
+    /// Google OAuth credentials in Settings.
+    GoogleClientId,
+    GoogleClientSecret,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +160,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Magnify,
     IconSize,
 }
 
@@ -130,6 +168,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -153,6 +192,15 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StartTabSelect(StartTab),
+    StartFolderRenameStart(usize),
+    StartFolderMove(usize, i32),
+    StartFolderDelete(usize),
+    StartFolderAddApp(usize, String),
+    StartFolderRemoveApp(usize, String),
+    StartAppCategory(String, Option<String>),
+    StartCategoryToggle(String),
+    ChooseStartLayout,
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -174,12 +222,17 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    StashCategory(u64, Option<String>),
+    ClipCategoryFilter(Option<String>),
+    ClipCategoryAddStart,
+    ClipCategoryDelete(String),
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    NoteSelect(Option<u32>),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -187,6 +240,7 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    EventSelect(Option<(i64, String)>),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -214,10 +268,20 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    AgySetup,
+    GoogleConnect,
+    GoogleSync,
+    GoogleDisconnect,
+    GoogleList(Option<String>),
+    TodoToggleDoneFilter,
+    TodoSelect(Option<String>),
+    GoogleTaskDone(usize),
+    GoogleTaskDelete(usize),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
     ColorPicker,
+    EmptyRecycleBin,
     Quit,
     RestartExplorer,
 }
@@ -269,6 +333,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    Home,
 }
 
 /// What is known about new versions.
@@ -328,8 +393,22 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    Next(usize),
+    Next,
     Idle,
+}
+
+/// One event on a day's agenda (from `.ics`, Google Calendar, or a quick-added own event).
+#[derive(Clone, Debug)]
+pub struct AgendaItem {
+    pub start: i64,
+    pub end: i64,
+    pub title: String,
+    pub place: String,
+    pub color: Option<Color>,
+    pub description: String,
+    pub link: String,
+    pub all_day: bool,
+    pub own: Option<usize>,
 }
 
 pub struct State {
@@ -341,6 +420,7 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    pub downloads_dir: Option<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -377,6 +457,8 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    /// Currently expanded notification id in the Notifications panel.
+    pub selected_note: Option<u32>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -388,10 +470,20 @@ pub struct State {
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub google_events: Vec<Event>,
+    pub google_lists: Vec<GoogleTaskList>,
+    pub google_tasks: Vec<GoogleTask>,
+    pub google_connected: bool,
+    pub google_list: Option<String>,
+    pub todo_show_done: bool,
+    /// Currently expanded task key (`"g:<id>"` or `"l:<idx>"`) in the To-do tab.
+    pub selected_todo: Option<String>,
+    pub selected_event: Option<(i64, String)>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
+    pub net_usage: NetUsage,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -411,6 +503,24 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
+    pub clip_cat: Option<String>,
+    pub clip_cat_adding: bool,
+    pub start_tab: StartTab,
+    pub start_folder_adding: bool,
+    /// Folder index currently being renamed inline inside `FolderPop`.
+    pub start_folder_renaming: Option<usize>,
+    /// Folder index currently shown in a `FolderPop` bubble (for context-menu "Remove from folder").
+    pub popup_folder: Option<usize>,
+    /// Key of the app or folder (`"folder:idx"`) currently being dragged live in Start / FolderPop.
+    pub dragging_start: Option<String>,
+    /// Folder tile currently highlighted as a drop target while dragging an app.
+    pub drag_over_folder: Option<usize>,
+    /// Pinned app currently being held over for hover-to-create-folder (before the delay fires).
+    pub drag_merge_pending: Option<String>,
+    /// Pinned app showing the live Windows 11 folder-creation preview ring around it.
+    pub drag_merge_app: Option<String>,
+    /// Pending side-edge reorder target `(target_app_id, insert_after)` while dragging a Start app.
+    pub drag_reorder_pending: Option<(String, bool)>,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -420,6 +530,7 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    pub agy_ready: bool,
     pub autostart: bool,
 }
 
@@ -434,6 +545,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            downloads_dir: None,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -465,6 +577,7 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            selected_note: None,
             toast: None,
             code: None,
             shot: None,
@@ -473,10 +586,19 @@ impl State {
             weather: None,
             towns: vec![],
             events: vec![],
+            google_events: vec![],
+            google_lists: vec![],
+            google_tasks: vec![],
+            google_connected: false,
+            google_list: None,
+            todo_show_done: false,
+            selected_todo: None,
+            selected_event: None,
             own: vec![],
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
+            net_usage: Default::default(),
             accounts: vec![],
             found: Default::default(),
             github: vec![],
@@ -485,7 +607,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
-            tab: Tab::Stash,
+            tab: Tab::Calendar,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),
@@ -493,6 +615,17 @@ impl State {
             results: vec![],
             clips: vec![],
             sort: Sort::All,
+            clip_cat: None,
+            clip_cat_adding: false,
+            start_tab: StartTab::Pinned,
+            start_folder_adding: false,
+            start_folder_renaming: None,
+            popup_folder: None,
+            dragging_start: None,
+            drag_over_folder: None,
+            drag_merge_pending: None,
+            drag_merge_app: None,
+            drag_reorder_pending: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
@@ -500,11 +633,19 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            agy_ready: false,
             autostart: false,
         }
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    pub fn open_start_folder(&self) -> Option<usize> {
+        self.popup_folder
+    }
+    /// True when the user enabled desktop expansion and all normal windows are minimized.
+    pub fn on_desktop(&self) -> bool {
+        self.cfg.bar.desktop_expand && !self.wins.iter().any(|w| !w.minimized)
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;
@@ -556,6 +697,10 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    /// Whether an active toast should expand the dedicated Notifications island instead of the Pill.
+    pub fn toast_in_notifs(&self) -> bool {
+        self.cfg.bar.order.contains(&Island::Notifications) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
+    }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
@@ -580,7 +725,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.order.contains(&Island::Notifications));
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -595,8 +740,8 @@ impl State {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some(i) = self.next_event() {
-            Pill::Next(i)
+        } else if self.pill_event().is_some() {
+            Pill::Next
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -623,21 +768,53 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// An event starting within the hour.
-    fn next_event(&self) -> Option<usize> {
-        self.events.iter().position(|e| !e.all_day && e.start >= self.now - 300 && e.start <= self.now + 3600)
+    /// Event to feature in the Pill when idle, by strict user priority:
+    /// 1. Ongoing timed event right now
+    /// 2. Next upcoming timed event today
+    /// 3. Today's all-day event
+    /// 4. None (falls back to greeting)
+    pub fn pill_event(&self) -> Option<(AgendaItem, PillEventKind)> {
+        let list = self.agenda(self.today());
+        if let Some(e) = list.iter().find(|e| !e.all_day && e.start <= self.now && e.end.max(e.start + 60) > self.now) {
+            return Some((e.clone(), PillEventKind::Ongoing));
+        }
+        if let Some(e) = list.iter().find(|e| !e.all_day && e.start > self.now) {
+            return Some((e.clone(), PillEventKind::NextToday));
+        }
+        list.into_iter().find(|e| e.all_day).map(|e| (e, PillEventKind::AllDayToday))
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    /// Events of one day, own ones included, in chronological order.
+    pub fn agenda(&self, day: Date) -> Vec<AgendaItem> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
+        let mut v: Vec<AgendaItem> = self
             .events
             .iter()
+            .chain(self.google_events.iter())
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
+            .map(|e| AgendaItem {
+                start: if e.all_day { a } else { e.start },
+                end: if e.all_day { b } else { e.end },
+                title: e.title.clone(),
+                place: e.place.clone(),
+                color: e.color,
+                description: e.description.clone(),
+                link: e.link.clone(),
+                all_day: e.all_day || e.end - e.start >= 86400,
+                own: None,
+            })
             .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| AgendaItem {
+            start: e.start,
+            end: e.start,
+            title: e.title.clone(),
+            place: String::new(),
+            color: None,
+            description: String::new(),
+            link: String::new(),
+            all_day: smooth_core::date::minutes(e.start) == 0,
+            own: Some(i),
+        }));
+        v.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
         v
     }
     pub fn unread(&self) -> usize {
@@ -675,11 +852,40 @@ mod tests {
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), start: d.at(0), end: d.add(2).at(0), all_day: true, ..Default::default() }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert_eq!((v.len(), v[0].start, v[0].end), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+
+    #[test]
+    fn pill_event_priority_works() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let d = Date::new(2026, 12, 26);
+        st.now = d.at(13 * 60); // 13:00
+        let all_day = Event { title: "National Day".into(), start: d.at(0), end: d.add(1).at(0), all_day: true, ..Default::default() };
+        let later = Event { title: "Web Class".into(), start: d.at(18 * 60), end: d.at(19 * 60 + 30), ..Default::default() };
+        let ongoing = Event { title: "Standup".into(), start: d.at(12 * 60 + 45), end: d.at(13 * 60 + 15), ..Default::default() };
+
+        // 1. All-day only -> AllDayToday
+        st.events = vec![all_day.clone()];
+        let (e, k) = st.pill_event().unwrap();
+        assert_eq!((e.title.as_str(), k), ("National Day", PillEventKind::AllDayToday));
+
+        // 2. Upcoming later today beats all-day
+        st.events = vec![all_day.clone(), later.clone()];
+        let (e, k) = st.pill_event().unwrap();
+        assert_eq!((e.title.as_str(), k), ("Web Class", PillEventKind::NextToday));
+
+        // 3. Ongoing right now beats upcoming and all-day
+        st.events = vec![all_day, later, ongoing];
+        let (e, k) = st.pill_event().unwrap();
+        assert_eq!((e.title.as_str(), k), ("Standup", PillEventKind::Ongoing));
+
+        // 4. Nothing today -> None (falls back to greeting)
+        st.events.clear();
+        assert!(st.pill_event().is_none());
     }
 }

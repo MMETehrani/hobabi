@@ -67,9 +67,9 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let start = crate::views::start::pinned(st).iter().any(|p| p == id);
+    let start = crate::views::start::is_pinned(st, id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
-    let bar = st.pins().iter().any(|p| p == id);
+    let bar = st.pins().iter().any(|p| crate::views::start::same_app(st, p, id)) || st.tasks.iter().any(|t| t.pinned && crate::views::start::same_app(st, &t.id, id));
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
@@ -207,6 +207,11 @@ mod tests {
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
         st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
+        pins_changed(&mut st);
+        assert!(can(&st, false) && !can(&st, true));
+        // An app placed inside a Start folder is ALSO recognized as pinned in Start (even with different casing).
+        st.cfg.bar.start_pins = Some(vec![]);
+        st.cfg.bar.start_folders = vec![smooth_core::config::StartFolder { name: "Tools".into(), apps: vec!["NOTEPAD".into()] }];
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));

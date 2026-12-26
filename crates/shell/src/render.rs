@@ -83,10 +83,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "home" => What::Home,
+        "bar-notifs" => What::Island(Island::Notifications),
+        "notifs-toast" => {
+            st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            What::Island(Island::Notifications)
+        }
+        "home" => {
+            st.tab = Tab::Calendar;
+            st.cfg.home.timeline = false;
+            What::Home
+        }
         "month" => {
             st.month = true;
+            st.tab = Tab::Calendar;
+            st.cfg.general.calendar = smooth_core::config::Calendar::Dual;
+            st.cfg.home.timeline = false;
+            What::Home
+        }
+        "todo" => {
             st.tab = Tab::Todo;
+            st.todo_show_done = true;
+            st.selected_todo = st.google_tasks.first().map(|t| format!("g:{}", t.id));
             What::Home
         }
         "notes" => {
@@ -94,6 +111,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-library" => {
+            st.start_tab = StartTab::Library;
+            What::Start
+        }
+        "folder-pop" => What::Menu(Menu::FolderPop(0)),
+        "category-pop" => What::Menu(Menu::CategoryPop("Develop".into())),
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -122,8 +145,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.stash = Default::default();
             }
             st.field = Some(Field::Clips);
-            st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+            st.clips = st.stash.find_in(st.draft(Field::Clips), st.sort, st.clip_cat.as_deref());
             st.selected = st.newest();
+            let note = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)).and_then(|i| i.note.as_deref()).unwrap_or("");
+            st.drafts.insert(Field::ClipNote, TextBox::new(note));
             match name {
                 "shot" => What::Shot,
                 "pill-shot" => {
@@ -205,7 +230,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
-            Some(("widget", i)) => What::Widget(island(i)?),
+            Some(("widget", i)) => {
+                let isl = island(i)?;
+                if isl == Island::Notifications {
+                    st.selected_note = st.notes.first().map(|n| n.id);
+                }
+                What::Widget(isl)
+            }
             Some(("pill", mode)) => {
                 if mode != "music" {
                     st.track = None;
@@ -225,7 +256,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.code = None;
                 }
                 if mode == "next" {
-                    st.events[0].start = st.now + 720;
+                    st.events[1].start = st.now + 4 * 3600 + 25 * 60;
+                    st.events[1].end = st.events[1].start + 3600;
                 }
                 What::Island(Island::Pill)
             }
@@ -269,6 +301,17 @@ fn copy(st: &mut State) {
     );
     put(StashKind::Files(vec![r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()]), 120, None);
     put(StashKind::Text("https://www.rust-lang.org/learn".into()), 50, None);
+    st.stash.add_category("کار");
+    st.stash.add_category("کد");
+    st.stash.add_category("شخصی");
+    if let Some(id) = st.stash.items.first().map(|i| i.id) {
+        st.stash.set_category(id, Some("کد".into()));
+        st.stash.set_note(id, Some("مستندات رسمی Rust برای شروع".into()));
+    }
+    if let Some(id) = st.stash.items.get(2).map(|i| i.id) {
+        st.stash.set_category(id, Some("کار".into()));
+        st.stash.set_note(id, Some("یادداشت جلسه فردا صبح".into()));
+    }
     if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
         st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
     }
@@ -428,6 +471,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
+                for s in &o.sprites {
+                    draw_sprite(p, &st.pal, &s.draw, s.r);
+                }
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
@@ -480,7 +526,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Notifications, Island::Ai, Island::Disk];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -488,6 +534,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    st.downloads_dir = Some(r"C:\Users\Ada\Downloads".into());
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,
@@ -512,7 +559,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
-        app("Microsoft.Windows.Explorer", "Explorer", ""),
+        app("Microsoft.Windows.Explorer", "File Explorer", ""),
         app("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Notepad", ""),
         app("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "Calculator", ""),
         app("Microsoft.Paint_8wekyb3d8bbwe!App", "Paint", ""),
@@ -520,11 +567,27 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app("MSEdge", "Microsoft Edge", ""),
         app("Notes", "Notes", ""),
         app("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Settings", ""),
+        app("Microsoft.VisualStudioCode", "Visual Studio Code", ""),
+        app("Docker.DockerForWindows.Settings", "Docker Desktop", ""),
+        app("Anysphere.Cursor", "Cursor", ""),
+        app("Microsoft.PowerShell_8wekyb3d8bbwe!App", "PowerShell", ""),
+        app("com.linear", "Linear", ""),
+        app("Claude_demo!Claude", "Claude", ""),
+        app("Chrome", "Google Chrome", ""),
+        app("Telegram.TelegramDesktop", "Telegram", ""),
+        app("com.squirrel.Figma.Figma", "Figma", ""),
+        app("Spotify", "Spotify", ""),
+        app("steam://rungameid/730", "Counter-Strike 2", ""),
+        app("C:\\v2rayN.exe", "v2rayN", ""),
     ];
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
+    st.cfg.bar.start_folders = vec![
+        smooth_core::config::StartFolder { name: "Office".into(), apps: vec![ids[1].clone(), ids[2].clone(), ids[3].clone(), ids[6].clone()] },
+        smooth_core::config::StartFolder { name: "Develop".into(), apps: vec![ids[4].clone(), ids[5].clone()] },
+    ];
     st.tasks = ids
         .iter()
         .enumerate()
@@ -603,7 +666,21 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+        rx_delta: 0,
+        tx_delta: 0,
+        link_mbps: 866,
+        iface: "Intel Wi-Fi 6E AX211".into(),
+    };
+    let now_u = os::util::now();
+    st.net_usage.add(now_u - 10 * 3600, 1_450_000_000, 180_000_000);
+    st.net_usage.add(now_u, 2_120_000_000, 310_000_000);
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -619,12 +696,19 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
+        picture: None,
+        actions: vec![],
         link: None,
     };
     st.notes = vec![
-        note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
-        note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),
+        note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints and review the latest slides together.", 240),
+        note(2, "Snipping Tool", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Screenshot copied to clipboard", "Automatically saved to screenshots folder.", 3000),
     ];
+    st.notes[0].actions =
+        vec![smooth_core::toast::NoteAction { label: "Reply".into(), link: None, dismiss: false }, smooth_core::toast::NoteAction { label: "Dismiss".into(), link: None, dismiss: true }];
+    if std::path::Path::new(r"C:\Windows\Web\Screen\img105.jpg").exists() {
+        st.notes[1].picture = Some(r"C:\Windows\Web\Screen\img105.jpg".into());
+    }
     st.code = Some(Code { digits: "482913".into(), from: "Messages".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
     for (t, k) in [
         (500, StashKind::Text("https://www.rust-lang.org/learn".into())),
@@ -636,8 +720,41 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
-    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
-    st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
+    st.google_connected = true;
+    st.google_lists = vec![smooth_core::google::GoogleTaskList { id: "L1".into(), title: "My Tasks".into() }, smooth_core::google::GoogleTaskList { id: "L2".into(), title: "Work".into() }];
+    st.google_tasks = vec![
+        smooth_core::google::GoogleTask { id: "g1".into(), list_id: "L2".into(), title: "Prepare sprint demo".into(), done: false, notes: "Include Smooth timeline & tabs".into(), due: Some(day) },
+        smooth_core::google::GoogleTask { id: "g2".into(), list_id: "L1".into(), title: "Buy coffee beans".into(), done: false, notes: String::new(), due: Some(day.add(-1)) },
+        smooth_core::google::GoogleTask { id: "g3".into(), list_id: "L2".into(), title: "Review PR #42".into(), done: true, notes: String::new(), due: None },
+    ];
+    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64, col: Option<&str>, desc: &str, link: &str| Event {
+        title: t.into(),
+        place: place.into(),
+        start: day.add(d).at(m),
+        end: day.add(d).at(m + len),
+        all_day: false,
+        color: col.and_then(smooth_core::google::event_color),
+        description: desc.into(),
+        link: link.into(),
+    };
+    st.events = vec![
+        Event {
+            title: "روز ایمنی در برابر زلزله و کاهش اثرات بلایای طبیعی".into(),
+            place: String::new(),
+            start: day.at(0),
+            end: day.add(1).at(0),
+            all_day: true,
+            color: smooth_core::google::event_color("9"),
+            description: "مناسبت رسمی تقویم ایران".into(),
+            link: String::new(),
+        },
+        ev("Design review", "Google Meet", 0, 960, 60, Some("7"), "Walk through calendar timeline, Start menu tabs, and full event detail card.", "https://meet.google.com/abc-defg-hij"),
+        ev("طراحی وب (مجازی)", "کلاس آنلاین", 0, 1080, 90, Some("1"), "جلسه هفتگی طراحی رابط کاربری و API", ""),
+        ev("Dinner with Ola", "Old Town", 0, 1200, 90, Some("6"), "", ""),
+        ev("Dentist", "", 2, 600, 30, Some("11"), "", ""),
+        ev("Release day", "", 4, 540, 60, Some("2"), "", ""),
+    ];
+    st.selected_event = Some((st.events[1].start, st.events[1].title.clone()));
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
     st.weather = Some(Weather {
         temp: 17.0,

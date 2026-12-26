@@ -54,8 +54,40 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+pub fn app_slot(st: &State) -> f32 {
+    if st.on_desktop() {
+        48.0
+    } else {
+        SLOT
+    }
+}
+pub fn app_extras_width(st: &State) -> f32 {
+    let slot = app_slot(st);
+    let recents = recent_bar_apps(st).len();
+    let mut extra = if recents > 0 { 10.0 + recents as f32 * slot } else { 0.0 };
+    let show_dl = st.cfg.bar.downloads_folder && st.downloads_dir.is_some();
+    if st.cfg.bar.recycle_bin || show_dl {
+        extra += 10.0;
+    }
+    if st.cfg.bar.recycle_bin {
+        extra += slot;
+    }
+    if show_dl {
+        extra += slot;
+    }
+    extra
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = if i == Island::Pill {
+        pill_height(st)
+    } else if i == Island::Notifications && st.toast_in_notifs() {
+        62.0
+    } else if i == Island::Apps && st.on_desktop() {
+        54.0
+    } else {
+        H
+    };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -98,6 +130,13 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Notifications => {
+            if st.notes.is_empty() {
+                tr("No notifications").into()
+            } else {
+                format!("{} {}", st.notes.len(), tr("Notifications"))
+            }
+        }
         _ => String::new(),
     }
 }
@@ -115,6 +154,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Home => Act::Open(What::Home),
                     },
                 )
             }
@@ -125,9 +165,26 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Next => (st.pill_event().map_or_else(|| tr("Home").to_string(), |(e, _)| e.title.clone()), Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
+        Island::Notifications => {
+            if st.toast_in_notifs() {
+                let t = st.toast.as_ref()?;
+                Some((
+                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
+                    match &t.to {
+                        To::Sender => Act::NoteOpen(t.note.id),
+                        To::Thread(id) => Act::Agent(id.clone()),
+                        To::Update => Act::Open(What::Update),
+                        To::Home => Act::Open(What::Home),
+                    },
+                ))
+            } else {
+                w("Notifications")
+            }
+        }
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
@@ -304,9 +361,44 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            let active_hp = st.sound.devices.iter().find(|d| d.id == st.sound.device && d.headphones).map(|d| d.name.as_str());
+            let bt_devs: Vec<_> = st.net.devices.iter().map(|d| smooth_core::bt::BtDevice { name: &d.name, connected: d.connected, battery: d.battery }).collect();
+            if let Some(bt) = smooth_core::bt::pick_battery(&bt_devs, active_hp) {
+                let from = f.x;
+                f.gap(4.0);
+                let pct = bt.battery as f32 / 100.0;
+                let (ring_col, track_col, icon_col) = if bt.battery <= 15 {
+                    (c.bad, c.bad.alpha(0.3), c.bad)
+                } else if bt.battery <= 30 {
+                    (c.warn, c.warn.alpha(0.3), c.warn)
+                } else {
+                    (c.good, c.track, c.text)
+                };
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 10.5, 2.3, pct, ring_col, track_col);
+                    ui.p.icon(g::HEADPHONES, r, 10.0, icon_col);
+                });
+                f.gap(4.0);
+                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, &bt.tip, 16.0, Act::Toggle(What::Quick(Quick::Bluetooth)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = bt.tip.clone();
+                    s.tip = Some(bt.tip);
+                }
+            }
+            let cal = st.cfg.general.calendar;
+            let jalali = cal.is_jalali();
+            let now = if cal.is_dual() {
+                format!("{} · {}, {}", smooth_core::i18n::jalali_long_date(day), smooth_core::i18n::long_date(day), st.clock(minutes(st.now)))
+            } else if jalali {
+                smooth_core::i18n::jalali_long_date(day) + ", " + &st.clock(minutes(st.now))
+            } else {
+                smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now))
+            };
+            let date_label = if jalali { smooth_core::i18n::jalali_short_date(day) } else { format!("{} {}", weekday_short(day.weekday()), day.d) };
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                f.text(&date_label, 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
@@ -317,6 +409,55 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::Notifications => {
+            if st.toast_in_notifs() {
+                f.x = 0.0;
+                draw_toast_banner(f, st);
+                return;
+            }
+            if st.notes.is_empty() {
+                // Sleek compact circular bell bubble when quiet; morphs wider when notifications arrive.
+                f.x = (f.h - 20.0) / 2.0;
+                f.add(20.0, |ui, r| ui.p.icon(g::BELL, r, 15.0, c.dim));
+                f.x += (f.h - 20.0) / 2.0;
+                return;
+            }
+            // Collect up to 3 distinct sender apps from the newest notifications.
+            let mut senders: Vec<smooth_platform::notify::Note> = vec![];
+            for n in &st.notes {
+                let key = st.sender(n);
+                if !senders.iter().any(|x| st.sender(x) == key) {
+                    senders.push(n.clone());
+                    if senders.len() == 3 {
+                        break;
+                    }
+                }
+            }
+            let icon_sz = 22.0;
+            let step = 15.0;
+            let stack_w = icon_sz + (senders.len().saturating_sub(1)) as f32 * step;
+            f.add(stack_w, |ui, r| {
+                // Draw back-to-front so the newest app icon sits crisply on top.
+                for (idx, n) in senders.iter().enumerate().rev() {
+                    let x = r.x + idx as f32 * step;
+                    let ir = rect(x, r.cy() - icon_sz / 2.0, icon_sz, icon_sz);
+                    if idx + 1 < senders.len() {
+                        // Subtle dark ring cutout between overlapping icons for crisp iOS/macOS stacking.
+                        ui.p.fill(ir.inset(-1.8, -1.8), 8.5, c.solid.alpha(0.92));
+                    }
+                    let app_id = st.sender(n);
+                    if !app_id.is_empty() {
+                        let key = st.cfg.bar.icons.get(&app_id).map_or(app_id.as_str(), |s| s.as_str());
+                        ui.picture_rounded(&IconRef::App(key.into()), ir, 6.5);
+                    } else {
+                        ui.p.fill(ir, 6.5, c.accent.alpha(0.2));
+                        ui.p.icon(g::BELL, ir, 12.0, c.accent);
+                    }
+                }
+            });
+            f.gap(8.0);
+            f.text(&st.notes.len().to_string(), 13.0, 700, c.text);
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -450,31 +591,62 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+fn recent_bar_apps(st: &State) -> Vec<String> {
+    if !st.cfg.bar.recent_apps {
+        return vec![];
+    }
+    st.screen
+        .recent_apps(Date::of(st.now), 12)
+        .into_iter()
+        .filter(|id| !st.tasks.iter().any(|t| t.id == *id) && !st.cfg.bar.hidden_apps.contains(id) && st.apps.iter().any(|a| a.id == *id))
+        .take(3)
+        .collect()
+}
+
+fn divider(f: &mut Flow) {
+    let c = f.c;
+    f.add(10.0, |ui, r| {
+        ui.p.fill(rect(r.cx() - 0.5, r.cy() - 10.0, 1.0, 20.0), 0.5, c.line);
+    });
+}
+
+const RECYCLE_BIN_ID: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
+    let fh = f.h;
+    let expanded = st.on_desktop();
+    let slot = app_slot(st);
+    let icon_sz = if expanded { (st.cfg.bar.icon_size + 8.0).max(34.0) } else { st.cfg.bar.icon_size };
+    let mag = st.cfg.bar.magnify;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+    f.add(slot, |ui, r| {
+        let a = r.center(slot - 6.0, fh - 8.0);
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon_sz, icon_sz), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
+        if mag {
+            s.glow = None;
+        }
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(r.center(slot - 4.0, fh - 6.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+            if mag {
+                s.glow = None;
+            }
+            let icon = rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0 - 1.0, icon_sz, icon_sz);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
@@ -501,10 +673,71 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            ui.spot(r.center(slot - 6.0, fh - 8.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    }
+    let recents = recent_bar_apps(st);
+    if !recents.is_empty() {
+        divider(f);
+        for id in recents {
+            f.add(slot, |ui, r| {
+                let name = st.app_name(&id);
+                let s = ui.spot(r.center(slot - 4.0, fh - 6.0), &name, 11.0, Act::Launch(id.clone()));
+                s.alt = Act::Open(What::Menu(Menu::App(id.clone())));
+                s.tip = Some(name.clone());
+                if mag {
+                    s.glow = None;
+                }
+                let key = st.cfg.bar.icons.get(&id).unwrap_or(&id);
+                let draw = match ui.st.icon(key) {
+                    Some(b) => Drawn::Icon(b, 0.88),
+                    None => Drawn::Letter(name),
+                };
+                ui.out.sprites.push(Sprite { key: format!("recent:{id}"), r: rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0, icon_sz, icon_sz), draw, magnify: true });
+            });
+        }
+    }
+    let show_dl = st.cfg.bar.downloads_folder && st.downloads_dir.is_some();
+    if st.cfg.bar.recycle_bin || show_dl {
+        divider(f);
+    }
+    if st.cfg.bar.recycle_bin {
+        f.add(slot, |ui, r| {
+            let a = r.center(slot - 4.0, fh - 6.0);
+            let icon = rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0, icon_sz, icon_sz);
+            if let Some(b) = ui.st.icon(RECYCLE_BIN_ID) {
+                ui.out.sprites.push(Sprite { key: "sys:recycle".into(), r: icon, draw: Drawn::Icon(b, 1.0), magnify: true });
+            } else {
+                ui.p.icon(g::DELETE, a, if expanded { 19.0 } else { 17.0 }, c.dim);
+            }
+            let s = ui.spot(a, tr("Recycle Bin"), 11.0, Act::Url("shell:RecycleBinFolder".into()));
+            s.alt = Act::Open(What::Menu(Menu::RecycleBin));
+            s.tip = Some(tr("Recycle Bin").into());
+            s.pic = Some("sys:recycle".into());
+            if mag {
+                s.glow = None;
+            }
+        });
+    }
+    if let Some(dl) = st.downloads_dir.as_ref().filter(|_| st.cfg.bar.downloads_folder) {
+        let dl = dl.clone();
+        f.add(slot, |ui, r| {
+            let a = r.center(slot - 4.0, fh - 6.0);
+            let icon = rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0, icon_sz, icon_sz);
+            if let Some(b) = ui.st.icon(&dl) {
+                ui.out.sprites.push(Sprite { key: "sys:downloads".into(), r: icon, draw: Drawn::Icon(b, 1.0), magnify: true });
+            } else {
+                ui.p.icon(g::DOWNLOAD, a, if expanded { 19.0 } else { 17.0 }, c.dim);
+            }
+            let s = ui.spot(a, tr("Downloads"), 11.0, Act::Url(dl.clone()));
+            s.tip = Some(tr("Downloads").into());
+            s.pic = Some("sys:downloads".into());
+            if mag {
+                s.glow = None;
+            }
         });
     }
     f.gap(5.0);
@@ -643,28 +876,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(8.0);
         }
-        Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
-            f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
-            f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-            });
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-            });
-            f.gap(12.0);
-        }
+        Pill::Toast => draw_toast_banner(f, st),
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
@@ -712,19 +924,92 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
-        Pill::Next(i) => {
-            let e = &st.events[i];
-            let min = (e.start - st.now + 59) / 60;
+        Pill::Next => {
+            let Some((e, kind)) = st.pill_event() else { return };
+            let col = e.color.unwrap_or(c.accent);
+            f.gap(14.0);
+            match kind {
+                PillEventKind::Ongoing => {
+                    f.add(16.0, |ui, r| {
+                        ui.p.circle(r.cx(), r.cy(), 7.0, col.alpha(0.26));
+                        ui.p.circle(r.cx(), r.cy(), 3.8, col);
+                    });
+                    f.gap(8.0);
+                    let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    let tag = if e.end > e.start { format!("{} {}", span((e.end - st.now).max(60)), tr("left")) } else { tr("now").to_string() };
+                    f.text(&tag, 12.0, 600, col);
+                }
+                PillEventKind::NextToday => {
+                    draw_mini_calendar(f, st, col);
+                    f.gap(9.0);
+                    let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    let left = (e.start - st.now).max(60);
+                    f.text(&format!("{} {}", tr("in"), span(left)), 12.0, 600, col);
+                }
+                PillEventKind::AllDayToday => {
+                    draw_mini_calendar(f, st, col);
+                    f.gap(9.0);
+                    let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    f.text(tr("Today"), 12.0, 500, col);
+                }
+            }
             f.gap(16.0);
-            f.icon(g::CALENDAR, 15.0, c.accent);
-            f.gap(10.0);
-            let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
-            f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
-            f.gap(8.0);
-            f.text(&if min > 0 { format!("{} {min} min", tr("in")) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            f.gap(18.0);
         }
     }
+}
+
+/// Live toast notification banner: rendered inside the dedicated Notifications island when enabled, or in the Pill.
+fn draw_toast_banner(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let Some(Toast { note: n, .. }) = &st.toast else { return };
+    f.gap(16.0);
+    f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+        None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+    });
+    f.gap(13.0);
+    let body = n.body.replace('\n', " · ");
+    let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+    f.add(w, |ui, r| {
+        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+    });
+    f.gap(8.0);
+    f.add(30.0, |ui, r| {
+        ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    });
+    f.gap(12.0);
+}
+
+/// Crisp Apple-style live Calendar squircle: clipped accent header + clean bright page + bold day number (zero stroke).
+fn draw_mini_calendar(f: &mut Flow, st: &State, col: Color) {
+    let day = st.today();
+    let num = if st.cfg.general.calendar.is_jalali() { smooth_core::date::persian_digits(&day.to_jalali().d.to_string()) } else { day.d.to_string() };
+    f.add(24.0, |ui, r| {
+        let b = r.center(22.0, 22.0);
+        let sheet = smooth_core::color::rgb(0xF3F5F9);
+        let ink = smooth_core::color::rgb(0x14161D);
+        // Clean full squircle page body.
+        ui.p.fill(b, 6.5, sheet);
+        // Razor-sharp top color header clipped cleanly to the exact squircle top corners with a flat bottom seam.
+        ui.p.clip(rect(b.x, b.y, b.w, 6.5));
+        ui.p.fill(b, 6.5, col);
+        ui.p.unclip();
+        // Two subtle binding rings on the header.
+        let ring = Color::WHITE.alpha(0.55);
+        ui.p.circle(b.x + 6.0, b.y + 3.2, 1.05, ring);
+        ui.p.circle(b.right() - 6.0, b.y + 3.2, 1.05, ring);
+        // Crisp bold day number optically centered in the sheet.
+        ui.center(&num, rect(b.x, b.y + 6.0, b.w, b.h - 6.5), 11.5, 700, ink);
+    });
 }
 
 /// `482913` → `482 913`.
