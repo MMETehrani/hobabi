@@ -84,6 +84,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Hovering a dragged Start app over another app turns it into a new folder preview.
+    FolderMerge,
 }
 
 struct TrayMenu {
@@ -223,6 +225,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Last known Recycle Bin item count (for live gulp/empty reaction when files are deleted in Explorer).
+    pub recycle_count: i64,
+    pub recycle_gulped_at: Option<Instant>,
+    pub recycle_hovered: bool,
     quit: bool,
 }
 
@@ -263,6 +269,10 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        let recycle_count = util::recycle_bin_count();
+        if !run.hands_off {
+            util::watch_recycle_bin(link.post(Msg::RecycleBin));
+        }
         let mut a = App {
             gfx,
             st,
@@ -318,6 +328,9 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            recycle_count,
+            recycle_gulped_at: None,
+            recycle_hovered: false,
             quit: false,
         };
         a.tidy();
@@ -593,6 +606,14 @@ impl App {
                 }
             }
             Tick::Hop => self.hop(),
+            Tick::FolderMerge => {
+                if let Some(target) = self.st.drag_merge_pending.clone() {
+                    if self.st.drag_merge_app.as_deref() != Some(target.as_str()) {
+                        self.st.drag_merge_app = Some(target);
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
                 self.apps_at = None;
@@ -1112,6 +1133,26 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::RecycleBin(count) => {
+                let prev = std::mem::replace(&mut self.recycle_count, count);
+                let empty_changed = (prev == 0) != (count == 0);
+                if empty_changed {
+                    self.st.icons.borrow_mut().remove("::{645FF040-5081-101B-9F08-00AA002F954E}");
+                    self.dirty |= topic::ICONS | topic::APPS;
+                }
+                if self.st.cfg.bar.recycle_bin {
+                    let recently_gulped = self.recycle_gulped_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
+                    if count > prev && !recently_gulped {
+                        self.recycle_gulped_at = Some(Instant::now());
+                        self.poke("sys:recycle", Poke::Gulp);
+                        for s in &self.screens {
+                            s.land(Island::Apps, self.motion);
+                        }
+                    } else if count == 0 && prev > 0 {
+                        self.poke("sys:recycle", Poke::Dip);
+                    }
+                }
+            }
         }
     }
 
@@ -1740,7 +1781,8 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n =
+            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, picture: None, actions: vec![], link: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -1805,7 +1847,18 @@ impl App {
             if self.alerted_events.insert((title.clone(), start, is_start)) {
                 let body = if place.is_empty() { label } else { format!("{label} · {place}") };
                 let has_link = !link.is_empty();
-                let n = notify::Note { id: 0, app: tr("Calendar").into(), aumid: String::new(), title: title.clone(), body: body.clone(), at: util::now(), face: None, link: has_link.then_some(link) };
+                let n = notify::Note {
+                    id: 0,
+                    app: tr("Calendar").into(),
+                    aumid: String::new(),
+                    title: title.clone(),
+                    body: body.clone(),
+                    at: util::now(),
+                    face: None,
+                    picture: None,
+                    actions: vec![],
+                    link: has_link.then_some(link),
+                };
                 self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds.max(8) as u64), to: if has_link { To::Sender } else { To::Home } });
                 crate::uia::announce(self, &format!("{title} {body}"));
                 self.dirty |= topic::NOTES | topic::PILL;
@@ -1881,7 +1934,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, picture: None, actions: vec![], link: None });
                 }
             }
         }

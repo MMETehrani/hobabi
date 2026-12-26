@@ -194,7 +194,7 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
-            l.pick(tr("Calendar"), "", picks!(cfg.general.calendar, general.calendar; tr("Jalali") => Calendar::Jalali, tr("Gregorian") => Calendar::Gregorian));
+            l.pick(tr("Calendar"), "", picks!(cfg.general.calendar, general.calendar; tr("Jalali") => Calendar::Jalali, tr("Dual") => Calendar::Dual, tr("Gregorian") => Calendar::Gregorian));
             if cfg.general.calendar == Calendar::Gregorian {
                 l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             }

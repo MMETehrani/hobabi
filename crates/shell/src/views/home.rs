@@ -5,7 +5,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::color::Color;
-use smooth_core::config::{Calendar, Island};
+use smooth_core::config::Island;
 use smooth_core::date::{clock, countdown, minutes, persian_digits, span, Date, JalaliDate};
 use smooth_core::i18n::{capital, jalali_long_date, jalali_month, jalali_month_title, jalali_weekday_short, long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -37,7 +37,7 @@ fn weeks(st: &State) -> usize {
     if !st.month {
         return 1;
     }
-    if st.cfg.general.calendar == Calendar::Jalali {
+    if st.cfg.general.calendar.is_jalali() {
         let j = st.day.to_jalali();
         let first = JalaliDate::new(j.y, j.m, 1).to_gregorian();
         let start = first.week_start_day(5);
@@ -46,6 +46,9 @@ fn weeks(st: &State) -> usize {
     let first = Date::new(st.day.y, st.day.m, 1);
     let start = first.week_start(st.cfg.general.week_starts_monday);
     ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
+}
+fn short_greg_month(m: u8) -> String {
+    month(m).chars().take(3).collect()
 }
 
 fn is_selected_event(st: &State, item: &AgendaItem) -> bool {
@@ -249,7 +252,15 @@ pub fn draw(ui: &mut Ui) {
     ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    let today_str = if st.cfg.general.calendar == Calendar::Jalali { jalali_long_date(st.today()) } else { capital(&long_date(st.today())) };
+    let cal = st.cfg.general.calendar;
+    let today_str = if cal.is_dual() {
+        let t = st.today();
+        format!("{}  ·  {} {}", jalali_long_date(t), short_greg_month(t.m), t.d)
+    } else if cal.is_jalali() {
+        jalali_long_date(st.today())
+    } else {
+        capital(&long_date(st.today()))
+    };
     ui.text(&today_str, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
@@ -495,17 +506,19 @@ pub fn ago(st: &State, utc: i64) -> String {
 
 fn due_label(st: &State, d: Date) -> String {
     let today = st.today();
+    let cal = st.cfg.general.calendar;
     if d == today {
         tr("Today").into()
     } else if d == today.add(1) {
         tr("Tomorrow").into()
-    } else if st.cfg.general.calendar == Calendar::Jalali {
+    } else if cal.is_dual() {
+        let j = d.to_jalali();
+        format!("\u{200F}{} {} · {} {}", persian_digits(&j.d.to_string()), jalali_month(j.m), short_greg_month(d.m), d.d)
+    } else if cal.is_jalali() {
         let j = d.to_jalali();
         format!("\u{200F}{} {}", persian_digits(&j.d.to_string()), jalali_month(j.m))
     } else {
-        let m = month(d.m);
-        let short = m.chars().take(3).collect::<String>();
-        format!("{short} {}", d.d)
+        format!("{} {}", short_greg_month(d.m), d.d)
     }
 }
 
@@ -710,7 +723,9 @@ pub fn body(ui: &mut Ui) {
 
 fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
-    let jalali = st.cfg.general.calendar == Calendar::Jalali;
+    let cal = st.cfg.general.calendar;
+    let jalali = cal.is_jalali();
+    let dual = cal.is_dual();
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
     let jday = st.day.to_jalali();
@@ -753,6 +768,20 @@ fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
     } else {
         if st.month { Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday)
     };
+    if dual && head.w > 46.0 {
+        let span_first = if st.month { JalaliDate::new(jday.y, jday.m, 1).to_gregorian() } else { first };
+        let span_last = if st.month { JalaliDate::new(jday.y, jday.m, jday.month_len()).to_gregorian() } else { first.add(6) };
+        let greg_span = if span_first.m == span_last.m {
+            format!("{} {}", short_greg_month(span_first.m), span_first.y)
+        } else if span_first.y == span_last.y {
+            format!("{} – {} {}", short_greg_month(span_first.m), short_greg_month(span_last.m), span_first.y)
+        } else {
+            format!("{} – {}", short_greg_month(span_first.m), short_greg_month(span_last.m))
+        };
+        head.cut_left(4.0);
+        ui.text(&greg_span, head, 11.5, 400, c.faint);
+    }
+
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         let wday = first.add(i as i64).weekday();
@@ -764,7 +793,7 @@ fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
             let d = first.add((week * 7 + i) as i64);
             let dj = jalali.then(|| d.to_jalali());
             let on = d == st.day;
-            let q = r.center(35.0, 35.0);
+            let q = r.center(if dual { 40.0 } else { 35.0 }, 36.0);
             if on {
                 ui.p.fill(q, 11.0, c.accent);
             } else if d == today {
@@ -779,14 +808,26 @@ fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
                 c.text
             };
             let day_num = if let Some(dj) = dj { persian_digits(&dj.d.to_string()) } else { d.d.to_string() };
-            ui.center(&day_num, rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.0, 600, col);
+            if dual {
+                ui.center(&day_num, rect(q.x, q.y + 3.0, q.w - 6.0, q.h - 10.0), 13.0, 600, col);
+                let gcol = if on { c.on_accent.alpha(0.78) } else { c.faint };
+                ui.right(&d.d.to_string(), rect(q.right() - 16.0, q.y + 2.0, 13.0, 11.0), 8.5, 500, gcol);
+            } else {
+                ui.center(&day_num, rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.0, 600, col);
+            }
             let day_events = st.agenda(d);
             let n = day_events.len().min(3);
             for (k, ev) in day_events.iter().take(n).enumerate() {
                 let dot_col = if on { c.on_accent } else { ev.color.unwrap_or(c.accent) };
-                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, q.bottom() - 6.0, 1.8, dot_col);
+                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, q.bottom() - 5.5, 1.8, dot_col);
             }
-            let spot_label = if jalali { jalali_long_date(d) } else { long_date(d) };
+            let spot_label = if dual {
+                format!("{} · {}", jalali_long_date(d), long_date(d))
+            } else if jalali {
+                jalali_long_date(d)
+            } else {
+                long_date(d)
+            };
             ui.spot(q, &spot_label, 11.0, Act::Day(d)).role = Role::Radio(on);
         }
     }

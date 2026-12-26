@@ -41,6 +41,36 @@ pub fn remove_app(folders: &mut [StartFolder], idx: usize, app_id: &str) {
     }
 }
 
+/// Remove an app id from folder `idx`. If the folder becomes empty, automatically removes the folder
+/// (Windows 11 Start behavior) and returns `true`.
+pub fn remove_app_and_prune(folders: &mut Vec<StartFolder>, idx: usize, app_id: &str) -> bool {
+    remove_app(folders, idx, app_id);
+    if folders.get(idx).is_some_and(|f| f.apps.is_empty()) {
+        folders.remove(idx);
+        true
+    } else {
+        false
+    }
+}
+
+/// Create a new Start folder by merging two pinned apps (Windows 11 hover-to-create-folder gesture).
+/// Removes both apps from `pins` and returns the new folder's index.
+pub fn create_folder_from_pair(folders: &mut Vec<StartFolder>, pins: &mut Vec<String>, target: &str, dragged: &str) -> usize {
+    let mut name = "Folder".to_string();
+    let mut n = 2usize;
+    while folders.iter().any(|f| f.name.eq_ignore_ascii_case(&name)) {
+        name = format!("Folder {n}");
+        n += 1;
+    }
+    let mut apps = vec![target.to_string()];
+    if dragged != target {
+        apps.push(dragged.to_string());
+    }
+    pins.retain(|p| p != target && p != dragged);
+    folders.push(StartFolder { name, apps });
+    folders.len() - 1
+}
+
 /// Rename folder `idx` if `name` is non-empty. Returns `true` if updated.
 pub fn rename_folder(folders: &mut [StartFolder], idx: usize, name: &str) -> bool {
     let name = name.trim();
@@ -185,6 +215,18 @@ mod tests {
         assert_eq!(remove_folder(&mut folders, 1), ["Excel"]);
         assert_eq!(folders.len(), 1);
         assert_eq!(remove_folder(&mut folders, 0), Vec::<String>::new());
+        assert!(folders.is_empty());
+
+        // Hover-merge creation + auto-prune when last app leaves
+        let mut pins = vec!["A".into(), "B".into(), "C".into()];
+        let fi = create_folder_from_pair(&mut folders, &mut pins, "A", "B");
+        assert_eq!(fi, 0);
+        assert_eq!(folders[0].name, "Folder");
+        assert_eq!(folders[0].apps, ["A", "B"]);
+        assert_eq!(pins, ["C"]);
+        assert!(!remove_app_and_prune(&mut folders, 0, "A"));
+        assert_eq!(folders[0].apps, ["B"]);
+        assert!(remove_app_and_prune(&mut folders, 0, "B"));
         assert!(folders.is_empty());
     }
 

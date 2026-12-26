@@ -75,7 +75,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Island(I::Notifications) => NOTES | ICONS,
+        What::Island(I::Notifications) => NOTES | ICONS | PILL,
         What::Widget(I::Notifications) => NOTES | ICONS | VIEW,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -141,6 +141,9 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Island(I::Notifications) => {
+            (if st.toast_in_notifs() { st.toast.as_ref().map_or_else(|| "nt".into(), |t| format!("nt{}{}", t.note.id, t.note.title)) } else { "nc".into() }, String::new())
+        }
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}:{}:{}", st.tab, st.google_list.as_deref().unwrap_or(""), st.todo_show_done)),
         What::Clips => ("clips".into(), format!("{:?}:{}", st.sort, st.clip_cat.as_deref().unwrap_or(""))),
@@ -165,7 +168,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, sh, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),

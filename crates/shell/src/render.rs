@@ -84,6 +84,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "bar-notifs" => What::Island(Island::Notifications),
+        "notifs-toast" => {
+            st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            What::Island(Island::Notifications)
+        }
         "home" => {
             st.tab = Tab::Calendar;
             st.cfg.home.timeline = false;
@@ -92,7 +96,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "month" => {
             st.month = true;
             st.tab = Tab::Calendar;
-            st.cfg.home.timeline = true;
+            st.cfg.general.calendar = smooth_core::config::Calendar::Dual;
+            st.cfg.home.timeline = false;
             What::Home
         }
         "todo" => {
@@ -179,7 +184,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
-            Some(("widget", i)) => What::Widget(island(i)?),
+            Some(("widget", i)) => {
+                let isl = island(i)?;
+                if isl == Island::Notifications {
+                    st.selected_note = st.notes.first().map(|n| n.id);
+                }
+                What::Widget(isl)
+            }
             Some(("pill", mode)) => {
                 if mode != "music" {
                     st.track = None;
@@ -199,8 +210,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.code = None;
                 }
                 if mode == "next" {
-                    st.events[1].start = st.now - 600;
-                    st.events[1].end = st.now + 1200;
+                    st.events[1].start = st.now + 4 * 3600 + 25 * 60;
+                    st.events[1].end = st.events[1].start + 3600;
                 }
                 What::Island(Island::Pill)
             }
@@ -636,12 +647,16 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
+        picture: None,
+        actions: vec![],
         link: None,
     };
     st.notes = vec![
-        note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
+        note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints and review the latest slides together.", 240),
         note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),
     ];
+    st.notes[0].actions =
+        vec![smooth_core::toast::NoteAction { label: "Reply".into(), link: None, dismiss: false }, smooth_core::toast::NoteAction { label: "Dismiss".into(), link: None, dismiss: true }];
     st.code = Some(Code { digits: "482913".into(), from: "Messages".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
     for (t, k) in [
         (500, StashKind::Text("https://www.rust-lang.org/learn".into())),

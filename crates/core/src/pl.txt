@@ -601,4 +601,6 @@ Drag apps to reorder or drop outside to remove = Przeciągnij, aby zmienić kole
 Completed = Ukończone
 Mark done = Oznacz jako ukończone
 Restore = Przywróć
+Dual = Podwójny
+Folder = Folder
 Show the categorized App Library alongside Pinned (switch with Tab) = Pokazuje skategoryzowaną Bibliotekę aplikacji obok Przypiętych (przełączanie Tab)

@@ -144,9 +144,14 @@ impl App {
                 });
             }
             Act::StartFolderRemoveApp(idx, id) => {
-                self.set(move |c| {
-                    smooth_core::start_layout::remove_app(&mut c.bar.start_folders, idx, &id);
+                let mut pruned = false;
+                self.set(|c| {
+                    pruned = smooth_core::start_layout::remove_app_and_prune(&mut c.bar.start_folders, idx, &id);
                 });
+                if pruned {
+                    self.st.popup_folder = None;
+                    self.close_menu();
+                }
             }
             Act::StartAppCategory(id, cat) => {
                 self.set(move |c| match &cat {
@@ -323,10 +328,24 @@ impl App {
                     _ => {}
                 }
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteSelect(id) => {
+                if self.st.selected_note == id {
+                    self.st.selected_note = None;
+                } else {
+                    self.st.selected_note = id;
+                }
+                self.dirty |= topic::NOTES | topic::VIEW;
+            }
+            Act::NoteDismiss(id) => {
+                if self.st.selected_note == Some(id) {
+                    self.st.selected_note = None;
+                }
+                self.dismiss(id);
+            }
             Act::NotesClear => {
                 let _ = self.to.notes.send(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.selected_note = None;
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }

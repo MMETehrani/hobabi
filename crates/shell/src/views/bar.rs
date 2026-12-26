@@ -82,6 +82,8 @@ pub fn app_extras_width(st: &State) -> f32 {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill {
         pill_height(st)
+    } else if i == Island::Notifications && st.toast_in_notifs() {
+        62.0
     } else if i == Island::Apps && st.on_desktop() {
         54.0
     } else {
@@ -165,7 +167,22 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
-        Island::Notifications => w("Notifications"),
+        Island::Notifications => {
+            if st.toast_in_notifs() {
+                let t = st.toast.as_ref()?;
+                Some((
+                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
+                    match &t.to {
+                        To::Sender => Act::NoteOpen(t.note.id),
+                        To::Thread(id) => Act::Agent(id.clone()),
+                        To::Update => Act::Open(What::Update),
+                        To::Home => Act::Open(What::Home),
+                    },
+                ))
+            } else {
+                w("Notifications")
+            }
+        }
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
@@ -342,8 +359,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.tip = Some(bt.tip);
                 }
             }
-            let jalali = st.cfg.general.calendar == smooth_core::config::Calendar::Jalali;
-            let now = if jalali { smooth_core::i18n::jalali_long_date(day) + ", " + &st.clock(minutes(st.now)) } else { smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now)) };
+            let cal = st.cfg.general.calendar;
+            let jalali = cal.is_jalali();
+            let now = if cal.is_dual() {
+                format!("{} · {}, {}", smooth_core::i18n::jalali_long_date(day), smooth_core::i18n::long_date(day), st.clock(minutes(st.now)))
+            } else if jalali {
+                smooth_core::i18n::jalali_long_date(day) + ", " + &st.clock(minutes(st.now))
+            } else {
+                smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now))
+            };
             let date_label = if jalali { smooth_core::i18n::jalali_short_date(day) } else { format!("{} {}", weekday_short(day.weekday()), day.d) };
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&date_label, 13.0, 400, c.dim);
@@ -358,6 +382,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     f.gap(10.0);
     match i {
         Island::Notifications => {
+            if st.toast_in_notifs() {
+                f.x = 0.0;
+                draw_toast_banner(f, st);
+                return;
+            }
             if st.notes.is_empty() {
                 // Sleek compact circular bell bubble when quiet; morphs wider when notifications arrive.
                 f.x = (f.h - 20.0) / 2.0;
@@ -809,28 +838,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(8.0);
         }
-        Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
-            f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
-            f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-            });
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-            });
-            f.gap(12.0);
-        }
+        Pill::Toast => draw_toast_banner(f, st),
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
@@ -892,23 +900,21 @@ fn pill(f: &mut Flow, st: &State) {
                     let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
                     f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
                     f.gap(8.0);
-                    let left = ((e.end - st.now + 59) / 60).max(1);
-                    let tag = if e.end > e.start { format!("{left} min {}", tr("left")) } else { tr("now").to_string() };
+                    let tag = if e.end > e.start { format!("{} {}", span((e.end - st.now).max(60)), tr("left")) } else { tr("now").to_string() };
                     f.text(&tag, 12.0, 600, col);
                 }
                 PillEventKind::NextToday => {
-                    let min = ((e.start - st.now + 59) / 60).max(1);
-                    f.icon(g::CALENDAR, 15.0, col);
-                    f.gap(10.0);
+                    draw_mini_calendar(f, st, col);
+                    f.gap(9.0);
                     let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
                     f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
                     f.gap(8.0);
-                    let tag = if min < 60 { format!("{} {min} min", tr("in")) } else { st.clock(minutes(e.start)) };
-                    f.text(&tag, 12.5, 500, c.dim);
+                    let left = (e.start - st.now).max(60);
+                    f.text(&format!("{} {}", tr("in"), span(left)), 12.0, 600, col);
                 }
                 PillEventKind::AllDayToday => {
-                    f.icon(g::CALENDAR, 15.0, col);
-                    f.gap(10.0);
+                    draw_mini_calendar(f, st, col);
+                    f.gap(9.0);
                     let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
                     f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
                     f.gap(8.0);
@@ -918,6 +924,45 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(16.0);
         }
     }
+}
+
+/// Live toast notification banner: rendered inside the dedicated Notifications island when enabled, or in the Pill.
+fn draw_toast_banner(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let Some(Toast { note: n, .. }) = &st.toast else { return };
+    f.gap(16.0);
+    f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+        None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+    });
+    f.gap(13.0);
+    let body = n.body.replace('\n', " · ");
+    let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+    f.add(w, |ui, r| {
+        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+    });
+    f.gap(8.0);
+    f.add(30.0, |ui, r| {
+        ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    });
+    f.gap(12.0);
+}
+
+/// Sleek Apple-style mini live Calendar badge showing the event's color strip and today's day number.
+fn draw_mini_calendar(f: &mut Flow, st: &State, col: Color) {
+    let c = f.c;
+    let day = st.today();
+    let num = if st.cfg.general.calendar.is_jalali() { smooth_core::date::persian_digits(&day.to_jalali().d.to_string()) } else { day.d.to_string() };
+    f.add(22.0, |ui, r| {
+        let b = r.center(21.0, 21.0);
+        ui.p.fill(b, 6.0, if c.dark { Color::WHITE.alpha(0.10) } else { Color::BLACK.alpha(0.08) });
+        ui.p.fill(rect(b.x, b.y, b.w, 6.5), 4.0, col);
+        ui.p.stroke(b, 6.0, 0.9, col.alpha(0.45));
+        ui.center(&num, rect(b.x, b.y + 6.0, b.w, b.h - 6.0), 10.5, 700, c.text);
+    });
 }
 
 /// `482913` → `482 913`.

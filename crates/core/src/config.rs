@@ -45,7 +45,15 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
-choice!(Calendar { Jalali, Gregorian });
+choice!(Calendar { Jalali, Gregorian, Dual });
+impl Calendar {
+    pub fn is_jalali(self) -> bool {
+        matches!(self, Calendar::Jalali | Calendar::Dual)
+    }
+    pub fn is_dual(self) -> bool {
+        self == Calendar::Dual
+    }
+}
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });

@@ -211,6 +211,10 @@ pub enum Poke {
     /// So many units high.
     Hop(f32),
     Dip,
+    /// Playful swallow / wiggle bounce (e.g. Recycle Bin eating deleted files).
+    Gulp,
+    /// Pop larger and tilt open while a file is dragged over the Recycle Bin.
+    HoverOpen(bool),
 }
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
@@ -565,6 +569,8 @@ impl Page {
             // A smaller hop takes less time.
             Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
             Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            Poke::Gulp => play::gulp(&v, LEAP * 0.9 * up, cx.motion.hop().mul_f32(1.15).max(Duration::from_millis(420))),
+            Poke::HoverOpen(on) => play::hover_open(&v, on, cx.motion.bounce()),
         }
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.

@@ -1,7 +1,7 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{actions, face, lines, link, picture, Face, NoteAction};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::path::Path;
@@ -21,6 +21,10 @@ pub struct Note {
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
+    /// Inline or hero picture attached to the notification, if any.
+    pub picture: Option<String>,
+    /// Action buttons declared in the notification XML.
+    pub actions: Vec<NoteAction>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
 }
@@ -59,6 +63,8 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             body: lines.join("\n"),
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
+            picture: picture(&xml),
+            actions: actions(&xml),
             link: link(&xml),
         });
     }
@@ -86,6 +92,8 @@ fn ask(n: &UserNotification) -> Result<Note> {
         body: lines.join("\n"),
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
+        picture: None,
+        actions: vec![],
         link: None,
     })
 }

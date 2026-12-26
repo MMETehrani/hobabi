@@ -70,6 +70,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// Item count in the Windows Recycle Bin changed (triggered by Explorer or bar drops).
+    RecycleBin(i64),
 }
 
 /// A way back to the interface's thread, which it wakes up.

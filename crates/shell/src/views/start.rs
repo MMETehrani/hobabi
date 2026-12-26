@@ -299,12 +299,22 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, m: &Metrics, draggable: bool) {
         s.drag = Some(id.into());
     }
     let lifted = draggable && ui.st.dragging_start.as_deref() == Some(id);
+    let merging = draggable && ui.st.drag_merge_app.as_deref() == Some(id);
     let icon_r = rect(q.cx() - m.icon / 2.0, q.y + 8.0, m.icon, m.icon);
     let rad = (m.icon * 0.24).round();
     if lifted {
         // Empty recessed ghost slot while the physical icon floats under the cursor.
         ui.p.fill(icon_r, rad, ui.c.well);
         ui.p.stroke(icon_r, rad, 1.0, ui.c.line);
+    } else if merging {
+        // Windows 11 hover-to-create-folder preview: glowing frosted folder box with this app tucked into slot 1!
+        let box_r = rect(q.cx() - m.folder_box / 2.0, q.y + 5.0, m.folder_box, m.folder_box).inset(-3.0, -3.0);
+        ui.p.fill(box_r, 18.0, ui.c.accent.alpha(0.22));
+        ui.p.stroke(box_r, 18.0, 2.0, ui.c.accent);
+        let gap = (m.folder_box - 2.0 * m.mini) / 3.0;
+        let ir = rect(q.cx() - m.folder_box / 2.0 + gap, q.y + 5.0 + gap, m.mini, m.mini);
+        let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
+        ui.picture_rounded(&IconRef::App(key.into()), ir, (m.mini * 0.24).round());
     } else {
         let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
         ui.picture_rounded(&IconRef::App(key.into()), icon_r, rad);
@@ -462,13 +472,10 @@ pub fn body(ui: &mut Ui) {
     }
 
     // Tab 1: Pinned (folders + pinned apps) → Most used shelf → Recent → All apps.
+    // Clean Windows 11 rhythm: drag an app onto another app to create a folder, drag last app out to dissolve.
     let mut head = a.cut_top(34.0).inset(4.0, 0.0);
     if st.start_folder_adding {
         ui.field(head.cut_right(190.0).inset(0.0, 2.0), Field::StartFolder, tr("New folder…"), Some(g::ADD), 12.0);
-    } else {
-        let lbl = tr("New folder");
-        let w = ui.p.measure(lbl, 12.0, 600) + 42.0;
-        ui.button(head.cut_right(w).inset(0.0, 3.0), Some(g::ADD), lbl, Kind::Quiet, Act::StartFolderAddStart);
     }
     ui.text(tr("Pinned"), head, 13.0, 600, c.dim);
     let pins = pinned(st);

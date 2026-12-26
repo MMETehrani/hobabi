@@ -231,6 +231,7 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    NoteSelect(Option<u32>),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -452,6 +453,8 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    /// Currently expanded notification id in the Notifications panel.
+    pub selected_note: Option<u32>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -508,6 +511,10 @@ pub struct State {
     pub dragging_start: Option<String>,
     /// Folder tile currently highlighted as a drop target while dragging an app.
     pub drag_over_folder: Option<usize>,
+    /// Pinned app currently being held over for hover-to-create-folder (before the delay fires).
+    pub drag_merge_pending: Option<String>,
+    /// Pinned app showing the live Windows 11 folder-creation preview ring around it.
+    pub drag_merge_app: Option<String>,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -560,6 +567,7 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            selected_note: None,
             toast: None,
             code: None,
             shot: None,
@@ -605,6 +613,8 @@ impl State {
             popup_folder: None,
             dragging_start: None,
             drag_over_folder: None,
+            drag_merge_pending: None,
+            drag_merge_app: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
@@ -675,9 +685,13 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    /// Whether an active toast should expand the dedicated Notifications island instead of the Pill.
+    pub fn toast_in_notifs(&self) -> bool {
+        self.cfg.bar.order.contains(&Island::Notifications) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.order.contains(&Island::Notifications));
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
