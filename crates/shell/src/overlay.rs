@@ -134,6 +134,9 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
+    magnified: bool,
+    lens_x: f32,
+    wave: Option<(f32, f32, smooth_core::layout::DockWave)>,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     strip: Option<Strip>,
@@ -200,6 +203,9 @@ impl Overlay {
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
+            magnified: false,
+            lens_x: 0.0,
+            wave: None,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             strip: None,
@@ -358,6 +364,44 @@ impl Overlay {
         if first {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
+
+        // Configure Apple-style cosine-bell Dock fisheye wave + synchronized dock/neighbor glass expansion.
+        let active_wave = st.cfg.bar.magnify && !motion.reduced && grown.is_none() && shown.held.is_none() && !self.alone;
+        if let (true, Some(apps_pos)) = (active_wave, self.bar.iter().position(|b| b.0 == Island::Apps)) {
+            if let Some((min_c, max_c)) = self.bar[apps_pos].1.page.magnify_bounds() {
+                let first_x = places.first().map_or(layout::MARGIN, |p| p.1.x);
+                let last_r = places.last().map_or(self.ctx.w - layout::MARGIN, |p| p.1.right());
+                let avail = (first_x - layout::MARGIN).min(self.ctx.w - layout::MARGIN - last_r).max(0.0);
+                let reach = st.cfg.bar.magnify_reach();
+                let extra = (st.cfg.bar.magnify_factor() - 1.0).max(0.0);
+                let ideal_push = 0.36 * reach;
+                // Keep Apple's full zero-overlap separation whenever screen margin allows, while clamping neighbor shifts to margin.
+                let push = if extra > 0.01 { ideal_push.min((avail + 16.0).max(24.0) / extra) } else { 0.0 };
+                let lift = if bottom { -5.0 } else { 5.0 };
+                let k = self.scale;
+                let _ = self.lens.configure(min_c * k, max_c * k, reach * k, extra, push * k, lift * k);
+                self.wave = Some((min_c, max_c, smooth_core::layout::DockWave { reach, extra, push, lift }));
+                let _ = self.lens.attach_dock_glass(self.bar[apps_pos].1.glass.props());
+                let max_shift = avail * k;
+                for (idx, (_, s)) in self.bar.iter().enumerate() {
+                    if idx == apps_pos {
+                        continue;
+                    }
+                    if avail > 0.5 {
+                        let sign = if idx < apps_pos { -1.0 } else { 1.0 };
+                        let _ = self.lens.attach_neighbor_glass(s.glass.props(), sign, max_shift);
+                    } else {
+                        let _ = Lens::detach_glass(s.glass.props());
+                    }
+                }
+            }
+        } else {
+            self.wave = None;
+            for (_, s) in &self.bar {
+                let _ = Lens::detach_glass(s.glass.props());
+            }
+        }
+
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
@@ -369,7 +413,7 @@ impl Overlay {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 18.0 + st.cfg.bar.magnify_strength * 24.0 } else { 9.0 }),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -517,7 +561,22 @@ impl Overlay {
             let r = px(self.to_the_edge(st, r), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for (i, s) in self.bar.iter().filter(|b| self.side.shows(b.0)) {
+            let mut r = s.rect;
+            if *i == Island::Apps && self.magnified && matches!(s.what, What::Island(_)) {
+                if let Some((min_c, max_c, w)) = self.wave {
+                    let (ew, _) = smooth_core::layout::dock_bounds(min_c, max_c, self.lens_x, 1.0, w);
+                    let extra_top = (w.extra * 26.0 + w.lift.abs()).max(14.0);
+                    r = match st.cfg.bar.edge {
+                        Edge::Bottom => rect(r.x - ew * 0.5, r.y - extra_top, r.w + ew, r.h + extra_top),
+                        Edge::Top => rect(r.x - ew * 0.5, r.y, r.w + ew, r.h + extra_top),
+                    };
+                }
+            }
+            let pr = px(r, k);
+            v.push((pr.x as i32, pr.y as i32, pr.right() as i32, pr.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+        }
+        for s in [&self.pop, &self.sheet, &self.menu].into_iter().flatten() {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -583,6 +642,23 @@ impl Overlay {
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
+            if s == Slot::Bar(Island::Apps) && self.magnified && matches!(f.what, What::Island(_)) {
+                if let Some((min_c, max_c, w)) = self.wave {
+                    let (ew, _) = smooth_core::layout::dock_bounds(min_c, max_c, self.lens_x, 1.0, w);
+                    let extra_top = (w.extra * 26.0 + w.lift.abs()).max(14.0);
+                    let r = match st.cfg.bar.edge {
+                        Edge::Bottom => rect(f.rect.x - ew * 0.5, f.rect.y - extra_top, f.rect.w + ew, self.ctx.h - (f.rect.y - extra_top)),
+                        Edge::Top => rect(f.rect.x - ew * 0.5, 0.0, f.rect.w + ew, f.rect.bottom() + extra_top),
+                    };
+                    if r.contains(x, y) {
+                        let lx = x - f.rect.x;
+                        let centers: Vec<f32> = f.page.out.spots.iter().map(|sp| sp.r.cx()).collect();
+                        let slot_w = views::bar::app_slot(st);
+                        let place = smooth_core::layout::dock_hit(&centers, slot_w, lx, 1.0, w).map(Place::Chrome).or_else(|| f.page.hit(lx, f.rect.h / 2.0));
+                        return Some((s, place));
+                    }
+                }
+            }
             let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
@@ -597,19 +673,27 @@ impl Overlay {
     }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
-    pub fn magnify(&self, x: Option<f32>, motion: Motion) {
+    pub fn magnify(&mut self, st: &State, x: Option<f32>, motion: Motion) {
+        let was = self.magnified;
+        self.magnified = x.is_some();
+        let dur = if motion.reduced { Duration::ZERO } else { Duration::from_millis(165) };
         let _ = match x {
             Some(x) => {
                 let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.follow((x - left) * self.scale)
+                self.lens_x = x - left;
+                self.lens.follow(self.lens_x * self.scale)
             }
             None => Ok(()),
         }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
+        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, dur));
+        if was != self.magnified {
+            self.mask(st);
+        }
     }
-    pub fn lens_to(&self, x: f32) {
+    pub fn lens_to(&mut self, x: f32) {
         let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-        let _ = self.lens.follow((x - left) * self.scale);
+        self.lens_x = x - left;
+        let _ = self.lens.follow(self.lens_x * self.scale);
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {

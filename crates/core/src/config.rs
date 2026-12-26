@@ -340,13 +340,13 @@ impl Default for Bar {
     }
 }
 impl Bar {
-    /// Maximum icon scale under the pointer (1.12x – 1.90x).
+    /// Maximum icon scale under the pointer (1.15x – 2.00x, matching macOS Dock range).
     pub fn magnify_factor(&self) -> f32 {
-        1.12 + 0.78 * self.magnify_strength.clamp(0.0, 1.0)
+        1.15 + 0.85 * self.magnify_strength.clamp(0.0, 1.0)
     }
-    /// Horizontal wave reach in logical pixels (95 – 210, affecting ~3 to ~6 icons).
+    /// Horizontal cosine-bell wave radius in logical pixels (110 – 185, covering ~5–7 icons).
     pub fn magnify_reach(&self) -> f32 {
-        95.0 + 115.0 * self.magnify_strength.clamp(0.0, 1.0)
+        110.0 + 75.0 * self.magnify_strength.clamp(0.0, 1.0)
     }
 }
 

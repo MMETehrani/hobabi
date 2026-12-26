@@ -493,10 +493,12 @@ fn divider(f: &mut Flow) {
 const RECYCLE_BIN_ID: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (c, fh) = (f.c, f.h);
+    let c = f.c;
+    let fh = f.h;
     let expanded = st.on_desktop();
     let slot = app_slot(st);
     let icon_sz = if expanded { 34.0 } else { ICON };
+    let mag = st.cfg.bar.magnify;
     f.gap(5.0);
     f.add(slot, |ui, r| {
         let a = r.center(slot - 6.0, fh - 8.0);
@@ -504,6 +506,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
+        if mag {
+            s.glow = None;
+        }
     });
     let n = st.tasks.len().min(ctx.apps);
     for t in &st.tasks[..n] {
@@ -517,6 +522,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
+            if mag {
+                s.glow = None;
+            }
             let icon = rect(r.cx() - icon_sz / 2.0, r.cy() - icon_sz / 2.0 - 1.0, icon_sz, icon_sz);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
@@ -559,6 +567,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 let s = ui.spot(r.center(slot - 4.0, fh - 6.0), &name, 11.0, Act::Launch(id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(id.clone())));
                 s.tip = Some(name.clone());
+                if mag {
+                    s.glow = None;
+                }
                 let key = st.cfg.bar.icons.get(&id).unwrap_or(&id);
                 let draw = match ui.st.icon(key) {
                     Some(b) => Drawn::Icon(b, 0.88),
@@ -585,6 +596,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
             s.tip = Some(tr("Recycle Bin").into());
             s.pic = Some("sys:recycle".into());
+            if mag {
+                s.glow = None;
+            }
         });
     }
     if let Some(dl) = st.downloads_dir.as_ref().filter(|_| st.cfg.bar.downloads_folder) {
@@ -600,6 +614,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let s = ui.spot(a, tr("Downloads"), 11.0, Act::Url(dl.clone()));
             s.tip = Some(tr("Downloads").into());
             s.pic = Some("sys:downloads".into());
+            if mag {
+                s.glow = None;
+            }
         });
     }
     f.gap(5.0);
