@@ -466,6 +466,27 @@ impl App {
             }
             Act::MicDevice(id) => drop(self.to.audio.send(audio::Cmd::MicDevice(id))),
             Act::ToggleMicMute => drop(self.to.audio.send(audio::Cmd::ToggleMicMute)),
+            Act::CallFocus => {
+                if let Some(call) = self.st.call.clone() {
+                    let app_low = call.app.to_ascii_lowercase();
+                    let exe_low = call.exe.to_ascii_lowercase();
+                    let hwnd = self
+                        .st
+                        .wins
+                        .iter()
+                        .find(|w| w.exe.to_ascii_lowercase() == exe_low || w.exe.to_ascii_lowercase().contains(&app_low) || w.title.to_ascii_lowercase().contains(&app_low))
+                        .map(|w| w.hwnd);
+                    if let Some(hwnd) = hwnd {
+                        self.close(false);
+                        wins::activate(hwnd);
+                    } else {
+                        self.close(false);
+                        util::thread("call-open", move || {
+                            apps::launch(&call.exe, false);
+                        });
+                    }
+                }
+            }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));

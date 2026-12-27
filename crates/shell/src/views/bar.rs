@@ -329,21 +329,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Downloads => {
             f.gap(9.0);
             let active = st.download.as_ref().is_some_and(|(d, _)| d.active);
+            let pct = st.download.as_ref().and_then(|(d, _)| d.percent());
+            let frac = if !active { 1.0 } else { pct.map_or(0.32, |p| (p as f32 / 100.0).max(0.06)) };
             let ring_col = if active { smooth_core::color::rgb(0x38bdf8) } else { smooth_core::color::rgb(0x4ade80) };
             f.add(24.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 10.5, 2.8, if active { 0.35 } else { 1.0 }, ring_col, c.track);
+                ui.p.ring(r.cx(), r.cy(), 10.5, 2.8, frac, ring_col, c.track);
                 ui.p.icon(if active { g::DOWN } else { g::CHECK }, r, 10.0, if active { c.text } else { ring_col });
             });
             f.gap(7.0);
             let lbl = match &st.download {
-                Some((d, _)) if d.active => {
-                    let mb = d.bytes as f64 / 1_048_576.0;
-                    if mb >= 1.0 {
-                        format!("{mb:.1} MB")
-                    } else {
-                        format!("{} KB", (d.bytes / 1024).max(1))
+                Some((d, _)) if d.active => match pct {
+                    Some(p) => format!("{p}%"),
+                    None => {
+                        let mb = d.bytes as f64 / 1_048_576.0;
+                        if mb >= 1.0 {
+                            format!("{mb:.1} MB")
+                        } else {
+                            format!("{} KB", (d.bytes / 1024).max(1))
+                        }
                     }
-                }
+                },
                 Some(_) => tr("Done").to_string(),
                 None => String::new(),
             };
@@ -361,10 +366,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let red = smooth_core::color::rgb(0xef4444);
             let exe = call.exe.clone();
             let app_lbl = call.app.clone();
+            let peak = st.sound.mic_peak.max(st.sound.out_peak).sqrt().clamp(0.0, 1.0);
             let from_x = f.x;
-            // App icon inside a green live-call ring + elapsed timer (clicking opens Call panel)
+            // App icon inside a REAL voice-reactive green speaking halo + ring!
             f.add(30.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 13.0, 2.0, 1.0, green, green);
+                if peak > 0.12 {
+                    let halo_r = 12.5 + peak * 3.5;
+                    ui.p.circle(r.cx(), r.cy(), halo_r, green.alpha(0.28 * peak));
+                }
+                let ring_col = if peak > 0.12 { green } else { green.alpha(0.45) };
+                ui.p.ring(r.cx(), r.cy(), 12.5, if peak > 0.12 { 2.2 } else { 1.4 }, 1.0, ring_col, ring_col);
                 ui.picture_rounded(&IconRef::File(exe.clone()), r.center(20.0, 20.0), 10.0);
             });
             f.gap(6.0);

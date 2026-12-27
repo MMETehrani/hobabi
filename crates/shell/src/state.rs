@@ -286,6 +286,7 @@ pub enum Act {
     Output(String),
     MicDevice(String),
     ToggleMicMute,
+    CallFocus,
     Mixer,
     Mute,
     MuteApp(String, bool),

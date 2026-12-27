@@ -254,15 +254,17 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 return;
             };
             let accent = if d.active { smooth_core::color::rgb(0x38bdf8) } else { smooth_core::color::rgb(0x4ade80) };
+            let pct = d.percent();
+            let frac = if !d.active { 1.0 } else { pct.map_or(0.32, |p| (p as f32 / 100.0).max(0.06)) };
             let card = a.cut_top(90.0);
             ui.p.fill(card, 18.0, c.card);
-            // Subtle Refract-style progress tint wash on the left of the card
-            let wash_w = if d.active { (card.w * 0.34).round() } else { card.w };
-            ui.p.fill(rect(card.x, card.y, wash_w, card.h), 18.0, accent.alpha(0.14));
+            // Exact real progress tint wash across the card
+            let wash_w = (card.w * frac).round().max(32.0);
+            ui.p.fill(rect(card.x, card.y, wash_w, card.h), 18.0, accent.alpha(0.16));
 
             let mut inner = card.inset(14.0, 12.0);
             let ring_box = inner.cut_left(52.0);
-            ui.p.ring(ring_box.cx(), ring_box.cy(), 22.0, 4.0, if d.active { 0.35 } else { 1.0 }, accent, c.track);
+            ui.p.ring(ring_box.cx(), ring_box.cy(), 22.0, 4.0, frac, accent, c.track);
             ui.p.icon(if d.active { g::DOWN } else { g::CHECK }, ring_box, 16.0, if d.active { c.text } else { accent });
             inner.cut_left(14.0);
 
@@ -272,9 +274,19 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 inner.cut_right(4.0);
             }
             ui.text(&d.name, inner.cut_top(22.0), 14.0, 700, c.text);
-            let mb = d.bytes as f64 / 1_048_576.0;
-            let size_s = if mb >= 1.0 { format!("{mb:.1} MB") } else { format!("{} KB", (d.bytes / 1024).max(1)) };
-            let sub = format!("{} · {size_s}", tr("Downloads"));
+            let fmt_bytes = |b: u64| {
+                let gb = b as f64 / 1_073_741_824.0;
+                let mb = b as f64 / 1_048_576.0;
+                if gb >= 1.0 {
+                    format!("{gb:.1} GB")
+                } else if mb >= 1.0 {
+                    format!("{mb:.1} MB")
+                } else {
+                    format!("{} KB", (b / 1024).max(1))
+                }
+            };
+            let size_s = if d.total_bytes > 0 && d.active { format!("{} / {}", fmt_bytes(d.bytes), fmt_bytes(d.total_bytes)) } else { fmt_bytes(d.bytes) };
+            let sub = format!("{} · {size_s}", d.source);
             ui.text(&sub, inner.cut_top(19.0), 12.0, 400, c.dim);
             let speed_lbl = if d.active && d.speed_bps > 0 {
                 let sp_mb = d.speed_bps as f64 / 1_048_576.0;
@@ -284,7 +296,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                     format!("{} KB/s", (d.speed_bps / 1024).max(1))
                 }
             } else if d.active {
-                tr("Downloading").to_string()
+                pct.map_or_else(|| tr("Downloading").to_string(), |p| format!("{p}%"))
             } else {
                 tr("Download complete").to_string()
             };
@@ -327,8 +339,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
                     ui.p.fill(b, 1.0, if i < lit { active_col } else { c.track });
                 }
             };
-            let you_lvl = if mic_muted { 0.0 } else { 0.55 };
-            let oth_lvl = if app_muted { 0.0 } else { 0.35 };
+            let you_lvl = if mic_muted { 0.0 } else { st.sound.mic_peak.sqrt().clamp(0.0, 1.0) };
+            let oth_lvl = if app_muted { 0.0 } else { st.sound.out_peak.sqrt().clamp(0.0, 1.0) };
             draw_meter(ui, ci.cut_top(18.0), if mic_muted { tr("Mic off") } else { tr("You") }, green, you_lvl, mic_muted);
             ci.cut_top(4.0);
             draw_meter(ui, ci.cut_top(18.0), if app_muted { tr("Sound off") } else { tr("Others") }, blue, oth_lvl, app_muted);
@@ -352,8 +364,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 if app_muted { white } else { c.text },
                 if let Some(s) = sess { Act::MuteApp(s.exe.clone(), !s.muted) } else { Act::Mute },
             );
-            tile(ui, btns[2], g::WINDOW, tr("Open"), c.raised, c.text, Act::Url(call.exe.clone()));
-            tile(ui, btns[3], g::PHONE, tr("Hang up"), red, white, Act::Close);
+            tile(ui, btns[2], g::WINDOW, tr("Open"), c.raised, c.text, Act::CallFocus);
+            tile(ui, btns[3], g::PHONE, tr("Hang up"), red, white, Act::CallFocus);
 
             // Speak into (Microphone picker)
             a.cut_top(14.0);

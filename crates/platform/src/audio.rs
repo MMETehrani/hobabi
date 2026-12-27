@@ -37,6 +37,9 @@ pub struct Sound {
     pub mic_muted: bool,
     pub mic_device: String,
     pub mic_devices: Vec<Device>,
+    /// Real live WASAPI audio peak levels (0.0–1.0) for `You` (mic) and `Others` (render) during calls.
+    pub mic_peak: f32,
+    pub out_peak: f32,
     pub sessions: Vec<Session>,
 }
 #[derive(Clone, Debug)]
@@ -53,6 +56,8 @@ pub enum Cmd {
     SessionMute(String, bool),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
+    /// Fast real-time peak meter updates (~10Hz) strictly while a voice call is active.
+    WatchCall(bool),
 }
 
 #[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
@@ -248,6 +253,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
+        let mut watch_call = false;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
@@ -313,22 +319,27 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::WatchCall(w) => watch_call = *w,
                 _ => {}
             }
-            let (mic_device, mic_muted) = match e.GetDefaultAudioEndpoint(eCapture, eCommunications).or_else(|_| e.GetDefaultAudioEndpoint(eCapture, eMultimedia)) {
+            let (mic_device, mic_muted, mic_peak) = match e.GetDefaultAudioEndpoint(eCapture, eCommunications).or_else(|_| e.GetDefaultAudioEndpoint(eCapture, eMultimedia)) {
                 Ok(mic) => {
                     let mid = mic.GetId().ok().map(take).unwrap_or_default();
                     let mm = mic.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok().is_some_and(|mv| mv.GetMute().is_ok_and(|m| m.as_bool()));
-                    (mid, mm)
+                    let pk = if watch_call && !mm { mic.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok().and_then(|m| m.GetPeakValue().ok()).unwrap_or(0.0) } else { 0.0 };
+                    (mid, mm, pk)
                 }
-                Err(_) => (String::new(), false),
+                Err(_) => (String::new(), false, 0.0),
             };
             let mic_devices = capture_devices(&e).unwrap_or_default();
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), mic_muted, mic_device, mic_devices, ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), mic_muted, mic_device, mic_devices, mic_peak, ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
-                if watch {
+                if watch_call && !now.muted {
+                    now.out_peak = d.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok().and_then(|m| m.GetPeakValue().ok()).unwrap_or(0.0);
+                }
+                if watch || watch_call {
                     now.sessions = sessions(d);
                 }
             }
@@ -338,7 +349,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             next = match kept.take() {
                 Some(c) => c,
-                None => match if watch { rx.recv_timeout(Duration::from_millis(900)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
+                None => match if watch_call {
+                    rx.recv_timeout(Duration::from_millis(110))
+                } else if watch {
+                    rx.recv_timeout(Duration::from_millis(900))
+                } else {
+                    rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                } {
                     Ok(c) => c,
                     Err(RecvTimeoutError::Timeout) => Cmd::Refresh,
                     Err(_) => break,

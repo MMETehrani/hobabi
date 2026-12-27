@@ -1130,9 +1130,10 @@ impl App {
                     let same = st.call.as_ref().is_some_and(|c| c.exe.eq_ignore_ascii_case(&exe));
                     if !same {
                         st.call = Some(ActiveCall { app: app_name, exe, started: Instant::now() });
-                        let _ = self.to.audio.send(audio::Cmd::Watch(true));
+                        let _ = self.to.audio.send(audio::Cmd::WatchCall(true));
                     }
                 } else if st.call.take().is_some() {
+                    let _ = self.to.audio.send(audio::Cmd::WatchCall(false));
                     close_call = true;
                 }
                 st.in_use = v;

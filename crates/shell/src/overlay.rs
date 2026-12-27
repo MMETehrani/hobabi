@@ -59,6 +59,8 @@ pub fn panel_owner(w: &What) -> Option<Island> {
         What::Home | What::Notes | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         What::Widget(Island::Notifications) => Some(Island::Notifications),
+        What::Widget(Island::Downloads) => Some(Island::Downloads),
+        What::Widget(Island::Call) => Some(Island::Call),
         _ => None,
     }
 }
