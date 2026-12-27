@@ -201,6 +201,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
         }
         HomeMode::Music => return (368.0, 512.0f32.min(ctx.h - 24.0)),
         HomeMode::Tools => return (404.0, 540.0f32.min(ctx.h - 24.0)),
+        HomeMode::Calendar => return (650.0f32.min(ctx.w - 24.0), 468.0f32.min(ctx.h - 24.0)),
+        HomeMode::Reminders => return (396.0f32.min(ctx.w - 24.0), 444.0f32.min(ctx.h - 24.0)),
         HomeMode::Classic => {}
     }
     let h = &st.cfg.home;
@@ -249,6 +251,8 @@ pub fn draw(ui: &mut Ui) {
         HomeMode::Dashboard => return draw_dashboard(ui),
         HomeMode::Music => return draw_full_music(ui),
         HomeMode::Tools => return draw_tools(ui),
+        HomeMode::Calendar => return draw_calendar_2col(ui),
+        HomeMode::Reminders => return draw_reminders(ui),
         HomeMode::Classic => {}
     }
     let (st, c) = (ui.st, ui.c);
@@ -1396,7 +1400,7 @@ fn draw_dashboard(ui: &mut Ui) {
         }
         ui.p.fill(add_r, 10.0, c.raised);
         ui.center(&format!("+ {}", tr("Add")), add_r, 11.5, 600, c.dim);
-        ui.spot(add_r, tr("To do"), 10.0, Act::HomeMode(HomeMode::Classic));
+        ui.spot(add_r, tr("Reminders"), 10.0, Act::HomeMode(HomeMode::Reminders));
     }
 
     // Lower Bento: Memory % + Disk Free rings
@@ -1451,7 +1455,7 @@ fn draw_dashboard(ui: &mut Ui) {
         let wd_fg = if is_today { rgb(0x374151) } else { c.dim };
         ui.center(&wd, rect(r.x, r.y + 4.0, r.w, 14.0), 10.0, 500, wd_fg);
         ui.center(&day_num, rect(r.x, r.y + 20.0, r.w, 20.0), 13.5, 700, fg);
-        ui.spot(r, &day_num, 12.0, Act::HomeMode(HomeMode::Classic));
+        ui.spot(r, &day_num, 12.0, Act::HomeMode(HomeMode::Calendar));
     }
 }
 
@@ -1472,24 +1476,39 @@ fn draw_full_music(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let full = ui.p.area();
     let tint = music_color(st);
-    let dark_base = rgb(((tint.r * 0.18).clamp(0.04, 0.22) * 255.0) as u32 * 0x10000 + ((tint.g * 0.16).clamp(0.04, 0.20) * 255.0) as u32 * 0x100 + ((tint.b * 0.16).clamp(0.05, 0.22) * 255.0) as u32);
+    let dark_base = rgb(((tint.r * 0.16).clamp(0.04, 0.19) * 255.0) as u32 * 0x10000 + ((tint.g * 0.14).clamp(0.04, 0.17) * 255.0) as u32 * 0x100 + ((tint.b * 0.15).clamp(0.05, 0.19) * 255.0) as u32);
 
-    // 1. Edge-to-edge album cover art across the upper canvas
+    // 1. Ambient cover glow + crisp hero cover across top 68%
     ui.p.fill(full, 22.0, dark_base);
     if let Some(k) = &st.cover {
-        let art_box = rect(full.x, full.y, full.w, full.w.min(full.h * 0.72));
+        ui.p.image(&k.1, full, 22.0, 0.16);
+        let art_box = rect(full.x, full.y, full.w, full.h * 0.68);
         ui.p.image(&k.1, art_box, 22.0, 1.0);
     } else if let Some(t) = &st.track {
-        let art_box = rect(full.x, full.y, full.w, full.h * 0.52);
+        let art_box = rect(full.x, full.y, full.w, full.h * 0.54);
         ui.p.fill_gradient(art_box, 22.0, &[(0.0, tint.alpha(0.55)), (1.0, dark_base)], false);
         ui.picture(&IconRef::App(t.app.clone()), art_box.center(88.0, 88.0));
     }
-    // 2. Smooth vertical dark scrim (false = vertical!) fading art seamlessly into the bottom controls
-    ui.p.fill_gradient(full, 22.0, &[(0.0, rgb(0x000000).alpha(0.32)), (0.28, rgb(0x000000).alpha(0.0)), (0.52, dark_base.alpha(0.72)), (0.72, dark_base.alpha(0.96)), (1.0, dark_base)], false);
+    // 2. Multi-stop vertical scrim hitting 0.99 solid at 0.61 (above art_box bottom at 0.68 -> zero seam!)
+    ui.p.fill_gradient(
+        full,
+        22.0,
+        &[
+            (0.0, rgb(0x000000).alpha(0.30)),
+            (0.22, rgb(0x000000).alpha(0.0)),
+            (0.40, dark_base.alpha(0.36)),
+            (0.52, dark_base.alpha(0.84)),
+            (0.61, dark_base.alpha(0.99)),
+            (0.74, dark_base.alpha(0.96)),
+            (1.0, dark_base.alpha(0.94)),
+        ],
+        false,
+    );
 
     let mut a = full.inset(20.0, 18.0);
-    // Floating circular back pill at top-left
-    let back_btn = a.cut_top(34.0).cut_left(34.0);
+    // Floating circular back pill (left) + playing app pill (right)
+    let mut top_row = a.cut_top(34.0);
+    let back_btn = top_row.cut_left(34.0);
     ui.p.circle(back_btn.cx(), back_btn.cy(), 16.0, rgb(0x000000).alpha(0.42));
     ui.p.icon(g::LEFT, back_btn, 13.0, rgb(0xf8fafc));
     ui.spot(back_btn, tr("Back"), 16.0, Act::HomeMode(HomeMode::Dashboard));
@@ -1499,9 +1518,18 @@ fn draw_full_music(ui: &mut Ui) {
         return;
     };
 
-    // Push controls cleanly into the lower half over the rich scrim
-    let bottom_h = 220.0;
-    let spacer = (a.h - bottom_h).max(16.0);
+    let app_name = st.app_name(&t.app);
+    if !app_name.is_empty() {
+        let pw = (ui.p.measure(&app_name, 11.0, 600) + 22.0).min(150.0);
+        let pill = top_row.cut_right(pw).center(pw, 26.0);
+        ui.p.fill(pill, 13.0, rgb(0x000000).alpha(0.42));
+        ui.center(&app_name, pill, 11.0, 600, rgb(0xf8fafc).alpha(0.9));
+        ui.spot(pill, &app_name, 13.0, Act::App(t.app.clone()));
+    }
+
+    // Push controls cleanly into the lower half over the seamless scrim
+    let bottom_h = 232.0;
+    let spacer = (a.h - bottom_h).max(12.0);
     a.cut_top(spacer);
 
     let fg = rgb(0xf8fafc);
@@ -1548,35 +1576,59 @@ fn draw_full_music(ui: &mut Ui) {
     ui.spot(next_btn, tr("Next"), 20.0, Act::Media(smooth_platform::media::Cmd::Next));
     a.cut_top(16.0);
 
-    // Sleek minimalist volume bar: [mute] ----o---- [speaker]
+    // Per-app volume control when the active player has an audio session, else System volume!
+    let app_low = t.app.to_ascii_lowercase();
+    let app_sess = st
+        .sound
+        .sessions
+        .iter()
+        .find(|s| {
+            !s.exe.is_empty()
+                && (s.exe.to_ascii_lowercase().contains(&app_low) || app_low.contains(&std::path::Path::new(&s.exe).file_stem().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase()))
+        })
+        .or_else(|| st.sound.sessions.iter().find(|s| s.playing && !s.exe.is_empty()));
+
+    let (vol, muted, mute_act, vol_slide, vol_label) = if let Some(sess) = app_sess {
+        (
+            if sess.muted { 0.0 } else { sess.volume.clamp(0.0, 1.0) },
+            sess.muted,
+            Act::MuteApp(sess.exe.clone(), !sess.muted),
+            Slide::App(sess.exe.clone()),
+            format!("{} · {}%", app_name, (sess.volume * 100.0).round() as u32),
+        )
+    } else {
+        (if st.sound.muted { 0.0 } else { st.sound.volume.clamp(0.0, 1.0) }, st.sound.muted, Act::Mute, Slide::Volume, format!("{}%", (st.sound.volume * 100.0).round() as u32))
+    };
+
     let mut vol_row = a.cut_top(24.0);
     let mute_r = vol_row.cut_left(22.0);
-    ui.p.icon(g::MUTE, mute_r, 13.0, dim);
-    ui.spot(mute_r, tr("Mute"), 10.0, Act::Mute);
+    ui.p.icon(if muted { g::MUTE } else { g::VOLUME[1] }, mute_r, 13.0, dim);
+    ui.spot(mute_r, tr("Mute"), 10.0, mute_act);
     let hi_r = vol_row.cut_right(22.0);
     ui.p.icon(g::VOLUME[3], hi_r, 13.0, dim);
     let vbar_area = vol_row.inset(8.0, 0.0);
     let vbar = rect(vbar_area.x, vbar_area.cy() - 2.0, vbar_area.w, 4.0);
-    let vol = if st.sound.muted { 0.0 } else { st.sound.volume.clamp(0.0, 1.0) };
     ui.p.fill(vbar, 2.0, track_bg);
     if vol > 0.0 {
         ui.p.fill(rect(vbar.x, vbar.y, vbar.w * vol, vbar.h), 2.0, fg);
     }
-    let vs = ui.spot(vbar_area, tr("Volume"), 6.0, Act::Slide(Slide::Volume));
+    let vs = ui.spot(vbar_area, &vol_label, 6.0, Act::Slide(vol_slide));
     vs.role = Role::Slider;
     vs.value = vol;
     vs.glow = None;
-    a.cut_top(12.0);
+    vs.tip = Some(vol_label);
+    a.cut_top(14.0);
 
-    // Bottom icon toolbar: Dashboard / Audio Output / Open Player
-    let bar_cols = a.cut_top(28.0).columns(3, 8.0);
+    // Bottom 4-button icon toolbar: Open player / Sound output & mixer / Dashboard / Tools
+    let bar_cols = a.cut_top(28.0).columns(4, 8.0);
     for (r, gl, lbl, act) in [
-        (bar_cols[0], g::HOME, tr("Your day"), Act::HomeMode(HomeMode::Dashboard)),
+        (bar_cols[0], g::WINDOW, tr("Open"), Act::App(t.app.clone())),
         (bar_cols[1], g::HEADPHONES, tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
-        (bar_cols[2], g::APPS, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
+        (bar_cols[2], g::HOME, tr("Your day"), Act::HomeMode(HomeMode::Dashboard)),
+        (bar_cols[3], g::APPS, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
     ] {
         ui.p.icon(gl, r, 15.0, dim);
-        ui.spot(r, lbl, 12.0, act);
+        ui.spot(r, lbl, 12.0, act).tip = Some(lbl.into());
     }
     let _ = c;
 }
@@ -1612,16 +1664,18 @@ fn draw_tools(ui: &mut Ui) {
     ui.spot(focus_card, tr("Focus"), 20.0, if st.timer.is_some() { Act::TimerPause } else { Act::Focus });
     a.cut_top(10.0);
 
-    // 3 square quick cards: Clock, Calendar, Notifications
+    // 3 square quick cards: Clock, Calendar, Reminders
     let row = a.cut_top(92.0).columns(3, 10.0);
     for (i, r) in row.iter().enumerate() {
         ui.stagger(*r, 2 + i as u8);
     }
     a.cut_top(10.0);
+    let (active_todos, _) = collect_todos(st);
+    let rem_sub = if active_todos.is_empty() { tr("All clear").to_string() } else { active_todos.len().to_string() };
     for (r, gl, title, sub, col, act) in [
         (row[0], g::CLOCK, tr("Clock"), st.clock(minutes(st.now)), rgb(0xf59e0b), Act::HomeMode(HomeMode::Dashboard)),
-        (row[1], g::CALENDAR, tr("Calendar"), format!("{}", st.agenda(st.today()).len()), rgb(0xef4444), Act::HomeMode(HomeMode::Classic)),
-        (row[2], g::BELL, tr("Notifications"), format!("{}", st.unread()), rgb(0x38bdf8), Act::Open(What::Widget(Island::Notifications))),
+        (row[1], g::CALENDAR, tr("Calendar"), format!("{}", st.agenda(st.today()).len()), rgb(0xef4444), Act::HomeMode(HomeMode::Calendar)),
+        (row[2], g::BELL, tr("Reminders"), rem_sub, rgb(0x38bdf8), Act::HomeMode(HomeMode::Reminders)),
     ] {
         ui.p.fill(r, 18.0, c.card);
         ui.p.icon(gl, rect(r.x + 12.0, r.y + 12.0, 22.0, 22.0), 18.0, col);
@@ -1669,4 +1723,287 @@ fn draw_tools(ui: &mut Ui) {
     ui.p.icon(g::RIGHT, si.cut_right(16.0), 11.0, c.dim);
     ui.text(tr("Settings"), si, 13.5, 600, c.text);
     ui.spot(set_r, tr("Settings"), 16.0, Act::Open(What::Settings(Page::General)));
+}
+
+/// 2-Column Calendar (Refract-inspired): Month grid + colored event dots + natural-language quick-add on left;
+/// Selected day's "free after ..." summary, events & To-do list on right. Supports Jalali / Dual / Gregorian!
+fn draw_calendar_2col(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let sel = st.day;
+    let jalali = st.cfg.general.calendar.is_jalali();
+    let dual = st.cfg.general.calendar.is_dual();
+
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut left = a.cut_left((a.w * 0.51).round());
+    ui.stagger(left, 0);
+    a.cut_left(14.0);
+    let mut right = a;
+    ui.stagger(right, 1);
+
+    // --- LEFT COLUMN: Month header + 7-col grid + natural-language quick-add ---
+    let mut mh = left.cut_top(32.0);
+    ui.icon_button(mh.cut_left(28.0), g::LEFT, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+    mh.cut_left(4.0);
+    let (prev_day, next_day, month_title) = if jalali {
+        let j = sel.to_jalali();
+        let (py, pm) = if j.m == 1 { (j.y - 1, 12) } else { (j.y, j.m - 1) };
+        let (ny, nm) = if j.m == 12 { (j.y + 1, 1) } else { (j.y, j.m + 1) };
+        (JalaliDate::new(py, pm, 1).to_gregorian(), JalaliDate::new(ny, nm, 1).to_gregorian(), jalali_month_title(j))
+    } else {
+        let (py, pm) = if sel.m == 1 { (sel.y - 1, 12) } else { (sel.y, sel.m - 1) };
+        let (ny, nm) = if sel.m == 12 { (sel.y + 1, 1) } else { (sel.y, sel.m + 1) };
+        (Date::new(py, pm, 1), Date::new(ny, nm, 1), format!("{} {}", month(sel.m), sel.y))
+    };
+    ui.icon_button(mh.cut_right(26.0), g::RIGHT, tr("Next"), Act::Day(next_day));
+    ui.icon_button(mh.cut_right(26.0), g::LEFT, tr("Previous"), Act::Day(prev_day));
+    ui.text(&month_title, mh, 15.5, 700, c.text);
+    left.cut_top(8.0);
+
+    // Natural-language quick-add bar pinned at bottom of left column
+    let qa_bar = left.cut_bottom(38.0);
+    left.cut_bottom(10.0);
+    ui.p.fill(qa_bar, 13.0, c.card);
+    let mut qa_in = qa_bar.inset(6.0, 3.0);
+    let draft = st.draft(Field::Agenda).trim();
+    if let Some(parsed) = smooth_core::quickadd::parse(draft, today, sel) {
+        let day_lbl = if parsed.day == today {
+            tr("Today").to_string()
+        } else if parsed.day == today.add(1) {
+            tr("Tomorrow").to_string()
+        } else if jalali {
+            persian_digits(&parsed.day.to_jalali().d.to_string())
+        } else {
+            format!("{} {}", short_greg_month(parsed.day.m), parsed.day.d)
+        };
+        let badge = match parsed.minutes {
+            Some(m) => format!("{day_lbl} {}", st.clock(m)),
+            None => day_lbl,
+        };
+        let bw = (ui.p.measure(&badge, 11.0, 600) + 18.0).min(126.0);
+        let br = qa_in.cut_right(bw).center(bw, 26.0);
+        ui.p.fill(br, 9.0, c.accent.alpha(0.24));
+        ui.center(&badge, br, 11.0, 600, c.accent);
+        ui.spot(br, &badge, 9.0, Act::Submit(Field::Agenda));
+        qa_in.cut_right(4.0);
+    }
+    ui.field(qa_in, Field::Agenda, tr("Dentist 16:00"), Some(g::ADD), 12.0);
+
+    // Weekday headers
+    let wd_row = left.cut_top(20.0).columns(7, 2.0);
+    for (i, r) in wd_row.into_iter().enumerate() {
+        let lbl = if jalali {
+            jalali_weekday_short((5 + i) % 7)
+        } else {
+            let base = if st.cfg.general.week_starts_monday { 0 } else { 6 };
+            weekday_short((base + i) % 7)
+        };
+        ui.center(lbl, r, 10.5, 500, c.dim);
+    }
+    left.cut_top(4.0);
+
+    // Month grid (5 or 6 rows)
+    let (start_day, n_weeks, cur_month) = if jalali {
+        let j = sel.to_jalali();
+        let first = JalaliDate::new(j.y, j.m, 1).to_gregorian();
+        let start = first.week_start_day(5);
+        let w = ((first.days() - start.days()) as usize + j.month_len() as usize).div_ceil(7).max(5);
+        (start, w, j.m)
+    } else {
+        let first = Date::new(sel.y, sel.m, 1);
+        let start = first.week_start(st.cfg.general.week_starts_monday);
+        let w = ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7).max(5);
+        (start, w, sel.m)
+    };
+    let row_h = (left.h / n_weeks as f32).min(52.0);
+    for w in 0..n_weeks {
+        let cols = left.cut_top(row_h).columns(7, 2.0);
+        for (col_i, cell) in cols.into_iter().enumerate() {
+            let d = start_day.add((w * 7 + col_i) as i64);
+            let in_month = if jalali { d.to_jalali().m == cur_month } else { d.m == cur_month };
+            let is_sel = d == sel;
+            let is_today = d == today;
+            let pill = cell.center(32.0, 32.0);
+            if is_sel {
+                ui.p.fill(pill, 10.0, rgb(0xf8fafc));
+            } else if is_today {
+                ui.p.stroke(pill, 10.0, 1.4, c.accent);
+            }
+            let num = if jalali { persian_digits(&d.to_jalali().d.to_string()) } else { d.d.to_string() };
+            let col = if is_sel {
+                rgb(0x111216)
+            } else if in_month {
+                c.text
+            } else {
+                c.faint.alpha(0.45)
+            };
+            ui.center(&num, rect(pill.x, pill.y + if dual { 2.0 } else { 5.0 }, pill.w, 18.0), 12.5, if is_sel || is_today { 700 } else { 500 }, col);
+            if dual {
+                let g_sub = format!("{}", d.d);
+                ui.center(&g_sub, rect(pill.x, pill.y + 18.0, pill.w, 12.0), 8.5, 400, if is_sel { rgb(0x374151) } else { c.dim.alpha(0.7) });
+            }
+            // Colored event dots under the day number (up to 4)
+            let evs = st.agenda(d);
+            if !evs.is_empty() {
+                let n = evs.len().min(4);
+                let dot_y = (pill.bottom() + 4.0).min(cell.bottom() - 3.0);
+                let span_w = (n as f32 - 1.0) * 6.5;
+                let x0 = cell.cx() - span_w * 0.5;
+                for (di, ev) in evs.iter().take(4).enumerate() {
+                    ui.p.circle(x0 + di as f32 * 6.5, dot_y, 2.2, ev.color.unwrap_or(c.accent));
+                }
+            }
+            ui.spot(cell, &num, 10.0, Act::Day(d));
+        }
+    }
+
+    // --- RIGHT COLUMN: Selected day header + "free after ..." + Events + To do ---
+    let mut rh = right.cut_top(44.0);
+    let classic_btn = rh.cut_right(28.0).center(26.0, 26.0);
+    ui.icon_button(classic_btn, g::APPS, tr("Timeline"), Act::HomeMode(HomeMode::Classic)).tip = Some(tr("Timeline").into());
+    let day_title = if jalali { jalali_long_date(sel) } else { capital(&long_date(sel)) };
+    ui.text(&day_title, rect(rh.x, rh.y, rh.w, 22.0), 15.0, 700, c.text);
+
+    let day_events = st.agenda(sel);
+    let last_end_min = day_events.iter().filter(|e| !e.all_day && e.end > e.start).map(|e| minutes(e.end)).max();
+    let summary = match (day_events.len(), last_end_min) {
+        (0, _) => tr("Free all day").to_string(),
+        (n, Some(end_m)) => format!("{n} · {} {}", tr("Free after"), st.clock(end_m)),
+        (n, None) => format!("{n} · {}", tr("All day")),
+    };
+    ui.text(&summary, rect(rh.x, rh.y + 23.0, rh.w, 16.0), 11.5, 400, c.dim);
+    right.cut_top(8.0);
+
+    // Events card
+    let (active_todos, _) = collect_todos(st);
+    let todo_h = if active_todos.is_empty() { 0.0 } else { (34.0 + active_todos.len().min(3) as f32 * 30.0 + 10.0).min(138.0) };
+    let todo_box = if todo_h > 0.0 {
+        let b = right.cut_bottom(todo_h);
+        right.cut_bottom(10.0);
+        Some(b)
+    } else {
+        None
+    };
+
+    ui.p.fill(right, 16.0, c.card);
+    let mut ei = right.inset(12.0, 10.0);
+    if day_events.is_empty() {
+        ui.empty(ei, g::CALENDAR, tr("Nothing scheduled"), tr("Dentist 16:00"));
+    } else {
+        for ev in &day_events {
+            if ei.h < 42.0 {
+                break;
+            }
+            let mut r = ei.cut_top(44.0);
+            let col = ev.color.unwrap_or(c.accent);
+            let dot_r = r.cut_left(20.0);
+            ui.p.circle(dot_r.cx(), dot_r.cy(), 5.0, col);
+            r.cut_left(6.0);
+            let t_lbl = if ev.all_day { tr("All day").to_string() } else { st.clock(minutes(ev.start)) };
+            let tw = ui.p.measure(&t_lbl, 11.5, 500) + 8.0;
+            ui.right(&t_lbl, r.cut_right(tw), 11.5, 500, c.dim);
+            if ev.place.is_empty() {
+                ui.text(&ev.title, r, 13.0, 600, c.text);
+            } else {
+                ui.text(&ev.title, rect(r.x, r.y + 4.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&ev.place, rect(r.x, r.y + 22.0, r.w, 15.0), 11.0, 400, c.dim);
+            }
+            let act = if !ev.link.is_empty() { Act::Url(ev.link.clone()) } else { Act::HomeMode(HomeMode::Classic) };
+            ui.spot(rect(dot_r.x, r.y, r.right() - dot_r.x + tw, r.h), &ev.title, 10.0, act);
+            ei.cut_top(4.0);
+        }
+    }
+
+    // Bottom To-do card inside Right column
+    if let Some(tb) = todo_box {
+        ui.p.fill(tb, 16.0, c.card);
+        let mut ti = tb.inset(12.0, 8.0);
+        let mut th = ti.cut_top(20.0);
+        ui.text(tr("To do"), th.cut_left(120.0), 11.5, 600, c.dim);
+        ui.spot(th, tr("Reminders"), 8.0, Act::HomeMode(HomeMode::Reminders));
+        ti.cut_top(4.0);
+        for row in active_todos.into_iter().take(3) {
+            let mut rr = ti.cut_top(28.0);
+            let chk = rr.cut_left(20.0).center(15.0, 15.0);
+            ui.p.ring(chk.cx(), chk.cy(), 6.5, 1.5, 1.0, c.dim, c.dim);
+            ui.spot(chk.inset(-3.0, -3.0), tr("Mark done"), 8.0, row.toggle_act);
+            rr.cut_left(6.0);
+            ui.text(row.title, rr, 12.0, 500, c.text);
+            ti.cut_top(2.0);
+        }
+    }
+}
+
+/// Compact natural-language Reminders panel (synced with local To-dos & Google Tasks).
+fn draw_reminders(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+
+    let mut head = a.cut_top(34.0);
+    ui.stagger(head, 0);
+    ui.icon_button(head.cut_left(30.0), g::LEFT, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+    head.cut_left(4.0);
+    ui.icon_button(head.cut_right(30.0), g::CALENDAR, tr("Calendar"), Act::HomeMode(HomeMode::Calendar)).tip = Some(tr("Calendar").into());
+    ui.text(tr("Reminders"), head, 16.5, 700, c.text);
+    a.cut_top(10.0);
+
+    // Natural-language "+ Add reminder" input with "To do" pill badge
+    let input_card = a.cut_top(40.0);
+    ui.stagger(input_card, 1);
+    ui.p.fill(input_card, 13.0, c.card);
+    let mut ii = input_card.inset(6.0, 4.0);
+    let badge_w = ui.p.measure(tr("To do"), 11.0, 600) + 18.0;
+    let badge = ii.cut_right(badge_w).center(badge_w, 26.0);
+    ui.p.fill(badge, 9.0, c.accent.alpha(0.24));
+    ui.center(tr("To do"), badge, 11.0, 600, c.accent);
+    ui.spot(badge, tr("Add"), 9.0, Act::Submit(Field::Todo));
+    ii.cut_right(4.0);
+    ui.field(ii, Field::Todo, tr("Add a reminder"), Some(g::ADD), 12.5);
+    a.cut_top(12.0);
+
+    let (active, completed) = collect_todos(st);
+    let list_card = a;
+    ui.stagger(list_card, 2);
+    ui.p.fill(list_card, 16.0, c.card);
+    let mut li = list_card.inset(12.0, 10.0);
+    if active.is_empty() && completed.is_empty() {
+        ui.empty(li, g::TODO, tr("All clear"), tr("Add a reminder"));
+        return;
+    }
+    ui.text(tr("To do"), li.cut_top(20.0), 11.5, 600, c.dim);
+    li.cut_top(4.0);
+    for row in active {
+        if li.h < 36.0 {
+            break;
+        }
+        let mut rr = li.cut_top(34.0);
+        let chk = rr.cut_left(24.0).center(16.0, 16.0);
+        ui.p.ring(chk.cx(), chk.cy(), 7.0, 1.5, 1.0, c.dim, c.dim);
+        ui.spot(chk.inset(-3.0, -3.0), tr("Mark done"), 8.0, row.toggle_act);
+        rr.cut_left(6.0);
+        ui.icon_button(rr.cut_right(26.0), g::CLOSE, tr("Delete"), row.delete_act);
+        ui.text(row.title, rr, 13.0, 500, c.text);
+        li.cut_top(2.0);
+    }
+    if !completed.is_empty() && li.h >= 34.0 {
+        li.cut_top(6.0);
+        let mut hdr = li.cut_top(24.0);
+        let lbl = format!("{} ({})", tr("Completed"), completed.len());
+        ui.text(&lbl, hdr.cut_left(160.0), 11.5, 600, c.dim);
+        ui.spot(hdr, &lbl, 8.0, Act::TodoToggleDoneFilter);
+        if st.todo_show_done {
+            for row in completed.into_iter().take(4) {
+                if li.h < 30.0 {
+                    break;
+                }
+                let mut rr = li.cut_top(28.0);
+                let chk = rr.cut_left(24.0).center(15.0, 15.0);
+                ui.p.circle(chk.cx(), chk.cy(), 7.5, rgb(0x4ade80));
+                ui.p.icon(g::CHECK, chk, 9.5, rgb(0x111216));
+                ui.spot(chk.inset(-3.0, -3.0), tr("Undo"), 8.0, row.toggle_act);
+                rr.cut_left(6.0);
+                ui.text(row.title, rr, 12.0, 400, c.dim);
+            }
+        }
+    }
 }

@@ -315,8 +315,8 @@ fn main_onde(ui: &mut Ui, a: &mut Rect) {
     vol_row.cut_right(8.0);
     numeric_pill_slider(ui, vol_row, if st.sound.muted { 0.0 } else { st.sound.volume }, volume_glyph(st), tr("Volume"), Slide::Volume);
     ui.p.fill(mix_btn, 14.0, c.card);
-    ui.p.icon(if st.mixer { g::UP } else { g::HEADPHONES }, mix_btn, 15.0, c.text);
-    ui.spot(mix_btn, tr("Volume mixer"), 14.0, Act::Mixer).role = Role::Toggle(st.mixer);
+    ui.p.icon(g::HEADPHONES, mix_btn, 15.0, c.text);
+    ui.spot(mix_btn, tr("Sound"), 14.0, Act::Open(What::Quick(Quick::Sound)));
     a.cut_top(8.0);
 
     if let Some(s) = brightness(st, ui.ctx) {
@@ -600,15 +600,15 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::PICTURE, tr("Snip"), None, Act::Url("ms-screenclip:".into())),
         (g::CAMERA, tr("Record"), None, Act::Url("ms-screenclip:".into())),
-        (g::HEADPHONES, tr("Sound"), None, Act::Open(What::Quick(Quick::Sound))),
-        (g::ACCESS, tr("Access"), None, Act::Url("ms-settings:easeofaccess".into())),
-    ];
-    let page1: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
             let dark = c.dark;
             Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
         }),
+        (g::ACCESS, tr("Access"), None, Act::Url("ms-settings:easeofaccess".into())),
+    ];
+    let page1: [(char, &str, Option<bool>, Act); 8] = [
+        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
+        (g::HEADPHONES, tr("Volume mixer"), Some(st.mixer), Act::Mixer),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::CPU, tr("Task Manager"), None, Act::Url("taskmgr.exe".into())),
         (g::STASH, tr("Clipboard"), None, Act::Open(What::Clips)),

@@ -739,6 +739,35 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
+            Act::NotesToggleCheck(path, line_idx) => {
+                if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
+                    let mut lines: Vec<String> = note.body.lines().map(|s| s.to_string()).collect();
+                    if let Some(line) = lines.get_mut(line_idx) {
+                        if let Some(pos) = line.find("- [ ] ") {
+                            line.replace_range(pos..pos + 6, "- [x] ");
+                        } else if let Some(pos) = line.find("- [x] ") {
+                            line.replace_range(pos..pos + 6, "- [ ] ");
+                        } else if let Some(pos) = line.find("- [X] ") {
+                            line.replace_range(pos..pos + 6, "- [ ] ");
+                        }
+                        note.body = lines.join("\n") + "\n";
+                        let _ = smooth_platform::notes::save_note(&path, &note.body);
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
+            Act::NotesAddChecklist(path) => {
+                if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
+                    if !note.body.ends_with('\n') && !note.body.is_empty() {
+                        note.body.push('\n');
+                    }
+                    let item = "- [ ] ";
+                    note.body.push_str(item);
+                    let _ = smooth_platform::notes::save_note(&path, &note.body);
+                    self.set_field(Some(Field::NoteAppend));
+                    self.dirty |= topic::VIEW;
+                }
+            }
         }
     }
 

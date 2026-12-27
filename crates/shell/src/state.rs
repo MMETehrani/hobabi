@@ -77,6 +77,8 @@ pub enum HomeMode {
     Dashboard,
     Music,
     Tools,
+    Calendar,
+    Reminders,
     Classic,
 }
 
@@ -326,6 +328,10 @@ pub enum Act {
     NotesOpen(String),
     NotesNew,
     NotesDelete(String),
+    /// Toggle a Markdown `- [ ]` / `- [x]` checkbox on line `usize` of the note at `String`.
+    NotesToggleCheck(String, usize),
+    /// Append a new `- [ ] ` checklist item to the note at `String`.
+    NotesAddChecklist(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
