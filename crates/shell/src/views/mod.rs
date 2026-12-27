@@ -78,6 +78,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) => TRAY | ICONS,
+        What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Notifications) => NOTES | ICONS | PILL,
         What::Widget(I::Notifications) => NOTES | ICONS | VIEW,
@@ -87,8 +88,6 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
-        // Nothing on it ever changes.
-        What::Island(I::Desktop) => 0,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
@@ -255,7 +254,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;

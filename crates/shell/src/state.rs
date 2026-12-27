@@ -85,6 +85,8 @@ pub enum Menu {
     Bar,
     Power,
     Keyboard,
+    /// The languages to choose from.
+    Language,
     Stash(u64),
     ClipCategory(String),
     RecycleBin,
@@ -180,6 +182,14 @@ pub enum Session {
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 
+/// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Claude {
+    Off,
+    App,
+    Code,
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -212,9 +222,8 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    ShowDesktop,
     CloseWindow(isize),
-    /// Put all windows away, or bring them back.
-    Desktop,
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -253,6 +262,7 @@ pub enum Act {
     Result(usize),
     Session(Session),
     Wifi(bool),
+    RefreshWifi,
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
@@ -274,7 +284,7 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
-    ClaudeSetup,
+    Claude(Claude),
     AgySetup,
     GoogleConnect,
     GoogleSync,
@@ -448,7 +458,7 @@ pub struct State {
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
-    pub levels: os::audio::Levels,
+    pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -918,7 +928,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -941,7 +951,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), start: d.at(0), end: d.add(2).at(0), all_day: true, ..Default::default() }];
         for day in [d, d.add(1)] {
@@ -950,10 +960,9 @@ mod tests {
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }
-
     #[test]
     fn pill_event_priority_works() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 26);
         st.now = d.at(13 * 60); // 13:00
         let all_day = Event { title: "National Day".into(), start: d.at(0), end: d.add(1).at(0), all_day: true, ..Default::default() };

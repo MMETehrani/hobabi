@@ -64,7 +64,6 @@ impl Calendar {
     }
 }
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(StartIconSize { Normal, Compact, Large });
 choice!(StartLayout { Sidebar, TopTabs });
@@ -128,8 +127,8 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
-    /// One button: point at it to see the desktop, click it to go there.
-    Desktop,
+    #[serde(alias = "Desktop")]
+    ShowDesktop,
 }
 
 impl Island {
@@ -147,7 +146,7 @@ impl Island {
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
-        Island::Desktop,
+        Island::ShowDesktop,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -173,7 +172,8 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
-    pub language: Lang,
+    /// `auto`, or the code of one of the languages in `i18n`.
+    pub language: String,
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
@@ -367,6 +367,8 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Read what the Claude app and Claude Code tell.
+    pub claude: bool,
     pub codex: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
@@ -381,7 +383,7 @@ pub struct Ai {
 impl Default for General {
     fn default() -> Self {
         Self {
-            language: Lang::Auto,
+            language: crate::i18n::AUTO.into(),
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
@@ -417,7 +419,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Notifications, Ai, Desktop],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Notifications, Ai, ShowDesktop],
             desktop_offered: true,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -507,7 +509,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -554,7 +556,15 @@ impl Config {
         c.repair();
         c
     }
+    /// Does anything need the notifications of other programs? If not, nobody reads them.
+    pub fn reads_notifications(&self) -> bool {
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+    }
     pub fn repair(&mut self) {
+        // A language this version does not have, from a newer one or a typo, follows the system.
+        if crate::i18n::find(&self.general.language).is_none() {
+            self.general.language = crate::i18n::AUTO.into();
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -563,8 +573,8 @@ impl Config {
             }
         }
         // New islands are not forced on anyone, but this one is shown once: whoever takes it off keeps it off.
-        if !std::mem::replace(&mut self.bar.desktop_offered, true) && !self.bar.order.contains(&Island::Desktop) {
-            self.bar.order.push(Island::Desktop);
+        if !std::mem::replace(&mut self.bar.desktop_offered, true) && !self.bar.order.contains(&Island::ShowDesktop) {
+            self.bar.order.push(Island::ShowDesktop);
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.magnify_strength = if self.bar.magnify_strength.is_finite() { self.bar.magnify_strength.clamp(0.0, 1.0) } else { 0.45 };
@@ -613,13 +623,13 @@ mod tests {
 
     #[test]
     fn the_desktop_island_comes_once_and_stays_away_when_taken_off() {
-        assert_eq!(Config::default().bar.order.last(), Some(&Island::Desktop));
+        assert_eq!(Config::default().bar.order.last(), Some(&Island::ShowDesktop));
         // Settings written before there was one.
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
-        assert_eq!(c.bar.order.last(), Some(&Island::Desktop));
-        c.bar.order.retain(|i| *i != Island::Desktop);
+        assert_eq!(c.bar.order.last(), Some(&Island::ShowDesktop));
+        c.bar.order.retain(|i| *i != Island::ShowDesktop);
         let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
-        assert!(!again.bar.order.contains(&Island::Desktop));
+        assert!(!again.bar.order.contains(&Island::ShowDesktop));
     }
 
     #[test]
@@ -630,6 +640,7 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert!(c.bar.order.contains(&Island::ShowDesktop));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -649,6 +660,15 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn languages_round_trip() {
+        for lang in ["auto", "en", "pl", "ru"] {
+            let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+            assert_eq!(c.general.language, lang);
+        }
+        assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
     #[test]
     fn one_bad_value_costs_one_value() {

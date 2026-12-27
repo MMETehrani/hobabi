@@ -37,6 +37,13 @@ pub fn adjacent_row(n: usize, ctx: Ctx, selected: usize, down: bool) -> Option<u
     }
 }
 
+/// Column and row of the `i`th of `n` windows. A last row that is not full stands in the middle.
+fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
+    let row = i / cols;
+    let free = cols - (n - row * cols).min(cols);
+    ((i % cols) as f32 + free as f32 / 2.0, row as f32)
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
@@ -64,7 +71,8 @@ pub fn draw(ui: &mut Ui) {
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let r = rect(left + (i % cols) as f32 * w, a.y + (i / cols) as f32 * h, w, h).inset(4.0, 4.0);
+        let (x, y) = cell(i, st.switch.len(), cols);
+        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
@@ -76,7 +84,7 @@ pub fn draw(ui: &mut Ui) {
         let close = t.cut_right(26.0);
         ui.icon_button(close, g::CLOSE, &format!("{} {}", tr("Close"), win.title), Act::CloseWindow(*hwnd));
         if t.w >= 25.0 {
-            ui.picture(&IconRef::App(id), t.cut_left(25.0).center(17.0, 17.0));
+            ui.picture(&IconRef::App(id.clone()), t.cut_left(25.0).center(17.0, 17.0));
             t.cut_left(4.0);
         }
         if i < 9 && t.w >= 18.0 {
@@ -85,7 +93,10 @@ pub fn draw(ui: &mut Ui) {
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
         ui.p.fill(shot, 11.0, c.card);
-        // Minimised ones as well: the window manager keeps the last picture of them.
+        if win.minimized {
+            // The window manager keeps the last picture of it, which covers this. One that was never open has none.
+            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+        }
         ui.out.thumbs.push((*hwnd, shot));
     }
 }
@@ -99,7 +110,7 @@ mod tests {
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for (hwnd, minimized) in [(1, false), (2, true)] {
             st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 0 });
@@ -142,6 +153,14 @@ mod tests {
         assert_eq!(adjacent_row(5, ctx, 3, true), None);
         assert_eq!(adjacent_row(5, ctx, 0, false), None);
         assert_eq!(adjacent_row(0, ctx, 0, true), None);
+    }
+
+    #[test]
+    fn a_short_last_row_stands_in_the_middle() {
+        let cells = |n, cols| (0..n).map(|i| cell(i, n, cols)).collect::<Vec<_>>();
+        assert_eq!(cells(5, 3), [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.5, 1.0), (1.5, 1.0)]);
+        assert_eq!(cells(4, 2), [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
+        assert_eq!(cells(1, 1), [(0.0, 0.0)]);
     }
 
     #[test]
