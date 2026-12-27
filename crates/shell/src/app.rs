@@ -1502,6 +1502,7 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         self.layout_keys();
         keys::NOTES.store(on && self.st.cfg.reads_notifications(), Relaxed);
+        wins::HIDE_TOASTS.store(!self.game && self.st.cfg.alerts.in_pill && self.st.cfg.reads_notifications(), Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
