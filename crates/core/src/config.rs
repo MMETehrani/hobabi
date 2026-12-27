@@ -190,6 +190,80 @@ pub struct General {
     pub updates: bool,
 }
 
+/// Visual design personality for Hobabi panels (Onde, Pebbles, Graphite, Ink, Glow, Poster).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelStyle {
+    #[default]
+    Onde,
+    Pebbles,
+    Graphite,
+    Ink,
+    Glow,
+    Poster,
+}
+impl PanelStyle {
+    pub const ALL: [PanelStyle; 6] = [Self::Onde, Self::Pebbles, Self::Graphite, Self::Ink, Self::Glow, Self::Poster];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Onde => "Onde",
+            Self::Pebbles => "Pebbles",
+            Self::Graphite => "Graphite",
+            Self::Ink => "Ink",
+            Self::Glow => "Glow",
+            Self::Poster => "Poster",
+        }
+    }
+    pub fn tagline(self) -> &'static str {
+        match self {
+            Self::Onde => "The original",
+            Self::Pebbles => "Big solid shapes, no spare words",
+            Self::Graphite => "Deep greys and notches",
+            Self::Ink => "Type, one big number, some air",
+            Self::Glow => "Dials you read at a glance",
+            Self::Poster => "Big flat color, big numbers",
+        }
+    }
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+    pub fn prev(self) -> Self {
+        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+}
+
+/// Panels that support independent Look styles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LookPanel {
+    #[default]
+    Quick,
+    Home,
+    Music,
+    Calendar,
+    Start,
+    Notifications,
+    Ai,
+    Notes,
+}
+impl LookPanel {
+    pub const ALL: [LookPanel; 8] = [Self::Quick, Self::Home, Self::Music, Self::Calendar, Self::Start, Self::Notifications, Self::Ai, Self::Notes];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Quick => "quick",
+            Self::Home => "home",
+            Self::Music => "music",
+            Self::Calendar => "calendar",
+            Self::Start => "start",
+            Self::Notifications => "notifications",
+            Self::Ai => "ai",
+            Self::Notes => "notes",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
@@ -204,6 +278,27 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// Default visual style for all panels.
+    pub panel_style: PanelStyle,
+    /// Per-panel visual style overrides (`panel_key -> PanelStyle`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub panel_styles: BTreeMap<String, PanelStyle>,
+}
+impl Look {
+    pub fn style_for(&self, panel: LookPanel) -> PanelStyle {
+        self.panel_styles.get(panel.key()).copied().unwrap_or(self.panel_style)
+    }
+    pub fn set_style_everywhere(&mut self, style: PanelStyle) {
+        self.panel_style = style;
+        self.panel_styles.clear();
+    }
+    pub fn set_panel_style(&mut self, panel: LookPanel, style: PanelStyle) {
+        if style == self.panel_style {
+            self.panel_styles.remove(panel.key());
+        } else {
+            self.panel_styles.insert(panel.key().into(), style);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,6 +506,8 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            panel_style: PanelStyle::Onde,
+            panel_styles: BTreeMap::new(),
         }
     }
 }

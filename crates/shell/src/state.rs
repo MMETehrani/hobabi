@@ -61,11 +61,22 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
+    Look,
     Tray,
     Wifi,
     Bluetooth,
     Sound,
     Power,
+}
+
+/// Which view is currently shown inside the Home panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HomeMode {
+    #[default]
+    Dashboard,
+    Music,
+    Tools,
+    Classic,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -301,6 +312,9 @@ pub enum Act {
     EmptyRecycleBin,
     Quit,
     RestartExplorer,
+    LookSelectPanel(smooth_core::config::LookPanel),
+    LookApplyStyle(smooth_core::config::PanelStyle, bool),
+    HomeMode(HomeMode),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -521,6 +535,8 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub home_mode: HomeMode,
+    pub look_panel: smooth_core::config::LookPanel,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -704,6 +720,8 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Calendar,
+            home_mode: HomeMode::Dashboard,
+            look_panel: smooth_core::config::LookPanel::Quick,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

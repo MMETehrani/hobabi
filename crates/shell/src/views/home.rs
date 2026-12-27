@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
-use smooth_core::color::Color;
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::Island;
 use smooth_core::date::{clock, countdown, minutes, persian_digits, span, Date, JalaliDate};
 use smooth_core::i18n::{capital, jalali_long_date, jalali_month, jalali_month_title, jalali_weekday_short, long_date, month, tr, weekday_short};
@@ -191,6 +191,18 @@ fn classic_calendar_height(st: &State, sh: &Shared, w: f32) -> f32 {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    match st.home_mode {
+        HomeMode::Dashboard => {
+            let has_bt = st.net.devices.iter().any(|d| d.connected && d.battery.is_some());
+            let media_h = if st.cfg.home.media && st.track.is_some() { 112.0 + 10.0 } else { 0.0 };
+            let bt_h = if has_bt { 64.0 + 10.0 } else { 0.0 };
+            let y = PAD * 2.0 + 48.0 + 12.0 + media_h + 168.0 + 10.0 + 64.0 + 10.0 + bt_h + 54.0;
+            return (W, y.min(ctx.h - 24.0));
+        }
+        HomeMode::Music => return (368.0, 512.0f32.min(ctx.h - 24.0)),
+        HomeMode::Tools => return (392.0, 448.0f32.min(ctx.h - 24.0)),
+        HomeMode::Classic => {}
+    }
     let h = &st.cfg.home;
     let inner_w = W - 2.0 * PAD;
     let mut y = PAD + 50.0 + 12.0;
@@ -233,11 +245,19 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui) {
+    match ui.st.home_mode {
+        HomeMode::Dashboard => return draw_dashboard(ui),
+        HomeMode::Music => return draw_full_music(ui),
+        HomeMode::Tools => return draw_tools(ui),
+        HomeMode::Classic => {}
+    }
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
+    ui.icon_button(head.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+    head.cut_left(6.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
@@ -1186,4 +1206,337 @@ fn draw_event_detail(ui: &mut Ui, r: Rect, item: &AgendaItem) {
         let dr = actions.cut_right(30.0).center(28.0, 28.0);
         ui.icon_button(dr, g::DELETE, tr("Delete"), Act::EventDelete(k));
     }
+}
+
+/// Hobabi "Your Day" Bento Dashboard (inspired by Refract's accueil.mp4).
+fn draw_dashboard(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+
+    // Header: Big clock | Greeting + Date | [Tools] [Look] [Bell]
+    let mut head = a.cut_top(48.0);
+    a.cut_top(12.0);
+    let bell_act = if st.cfg.bar.order.contains(&Island::Notifications) { Act::Open(What::Widget(Island::Notifications)) } else { Act::HomeMode(HomeMode::Classic) };
+    for (gl, lbl, act) in [(g::BELL, tr("Notifications"), bell_act), (g::BRUSH, tr("Look"), Act::Open(What::Quick(Quick::Look))), (g::APPS, tr("Tools"), Act::HomeMode(HomeMode::Tools))] {
+        let b = head.cut_right(34.0).center(32.0, 32.0);
+        ui.p.circle(b.cx(), b.cy(), 16.0, c.card);
+        ui.p.icon(gl, b, 14.0, c.text);
+        ui.spot(b, lbl, 16.0, act).tip = Some(lbl.into());
+        head.cut_right(6.0);
+    }
+
+    let time = st.clock(minutes(st.now));
+    let tw = ui.p.measure(&time, 32.0, 700) + 8.0;
+    ui.text(&time, head.cut_left(tw), 32.0, 700, c.text);
+    head.cut_left(8.0);
+    ui.text(&greeting(st), rect(head.x, head.y + 4.0, head.w, 20.0), 14.0, 600, c.text);
+    let today = st.today();
+    let date_str = if st.cfg.general.calendar.is_dual() {
+        format!("{} · {} {}", jalali_long_date(today), short_greg_month(today.m), today.d)
+    } else if st.cfg.general.calendar.is_jalali() {
+        jalali_long_date(today)
+    } else {
+        capital(&long_date(today))
+    };
+    ui.text(&date_str, rect(head.x, head.y + 24.0, head.w, 16.0), 11.5, 400, c.dim);
+
+    // Full-width Music card (click -> Full-Bleed Music player)
+    if st.cfg.home.media {
+        if let Some(t) = &st.track {
+            let card = a.cut_top(112.0);
+            a.cut_top(10.0);
+            let tint = music_color(st);
+            ui.p.fill_gradient(card, 18.0, &[(0.0, tint.alpha(0.32)), (1.0, tint.alpha(0.10))], true);
+            let mut inner = card.inset(12.0, 12.0);
+            let mut top = inner.cut_top(62.0);
+            let cov = top.cut_left(62.0);
+            match &st.cover {
+                Some(k) => ui.p.image(&k.1, cov, 12.0, 1.0),
+                None => {
+                    ui.p.fill(cov, 12.0, c.track);
+                    ui.picture(&IconRef::App(t.app.clone()), cov.center(32.0, 32.0));
+                }
+            }
+            ui.spot(cov, tr("Music"), 12.0, Act::HomeMode(HomeMode::Music));
+            top.cut_left(12.0);
+            let play_btn = top.cut_right(40.0).center(38.0, 38.0);
+            ui.p.circle(play_btn.cx(), play_btn.cy(), 19.0, rgb(0xf8fafc));
+            ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, play_btn, 16.0, rgb(0x111216));
+            ui.spot(play_btn, if t.playing { tr("Pause") } else { tr("Play") }, 19.0, Act::Media(smooth_platform::media::Cmd::Toggle));
+            top.cut_right(8.0);
+            ui.text(&t.title, rect(top.x, top.y + 10.0, top.w, 20.0), 14.5, 700, c.text);
+            ui.text(&t.artist, rect(top.x, top.y + 32.0, top.w, 16.0), 12.0, 400, c.dim);
+            ui.spot(top, &t.title, 10.0, Act::HomeMode(HomeMode::Music));
+
+            inner.cut_top(10.0);
+            let frac = if t.duration > 0.0 { (t.now() / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            let bar = inner.cut_top(6.0);
+            ui.p.fill(bar, 3.0, c.track);
+            if frac > 0.0 {
+                ui.p.fill(rect(bar.x, bar.y, bar.w * frac, bar.h), 3.0, rgb(0xf8fafc));
+            }
+            let s = ui.spot(bar.inset(0.0, -4.0), tr("Seek"), 4.0, Act::Slide(Slide::Seek));
+            s.role = Role::Slider;
+            s.value = frac;
+            s.glow = None;
+        }
+    }
+
+    // Middle 2-column Bento: Circular Orange Timer (left) + To-do card (right)
+    let mid = a.cut_top(168.0).columns(2, 10.0);
+    a.cut_top(10.0);
+
+    // Timer card
+    {
+        let card = mid[0];
+        let orange = rgb(0xf59e0b);
+        ui.p.fill(card, 18.0, c.card);
+        let mut inner = card.inset(12.0, 10.0);
+        let mut th = inner.cut_top(18.0);
+        let running = st.timer.as_ref().is_some_and(|t| t.paused.is_none());
+        ui.p.icon(g::TIMER, th.cut_left(18.0), 12.0, orange);
+        ui.text(if running { tr("Running") } else { tr("Timer") }, th, 12.0, 600, c.dim);
+        if st.timer.is_some() {
+            ui.icon_button(th.cut_right(20.0), g::CLOSE, tr("Stop"), Act::TimerStop);
+        }
+        let ring_area = inner;
+        let cx = ring_area.cx();
+        let cy = ring_area.cy() + 2.0;
+        let (frac, label) = match &st.timer {
+            Some(t) => {
+                let left = t.left().as_secs() as i64;
+                let f = if t.total > 0 { (left as f32 / t.total as f32).clamp(0.0, 1.0) } else { 0.0 };
+                (f, countdown(left))
+            }
+            None => (1.0, countdown(st.cfg.home.focus_minutes * 60)),
+        };
+        ui.p.ring(cx, cy, 52.0, 6.0, frac, orange, c.track);
+        ui.center(&label, rect(cx - 42.0, cy - 22.0, 84.0, 24.0), 19.0, 700, c.text);
+        let btn = rect(cx - 16.0, cy + 8.0, 32.0, 32.0);
+        ui.p.circle(btn.cx(), btn.cy(), 15.0, orange);
+        ui.p.icon(if running { g::PAUSE } else { g::PLAY }, btn, 13.0, rgb(0x111216));
+        let act = if st.timer.is_some() { Act::TimerPause } else { Act::Focus };
+        ui.spot(btn, if running { tr("Pause") } else { tr("Start") }, 15.0, act);
+    }
+
+    // To-do card
+    {
+        let card = mid[1];
+        ui.p.fill(card, 18.0, c.card);
+        let mut inner = card.inset(12.0, 10.0);
+        let (active, _) = collect_todos(st);
+        let mut th = inner.cut_top(20.0);
+        ui.p.circle(th.x + 6.0, th.cy(), 4.5, rgb(0x4ade80));
+        th.cut_left(16.0);
+        if !active.is_empty() {
+            ui.center(&active.len().to_string(), th.cut_right(22.0), 11.5, 600, c.dim);
+        }
+        ui.text(tr("To do"), th, 12.5, 600, c.text);
+        inner.cut_top(6.0);
+        let add_r = inner.cut_bottom(28.0);
+        for row in active.into_iter().take(3) {
+            let mut rr = inner.cut_top(30.0);
+            let chk = rr.cut_left(22.0).center(16.0, 16.0);
+            ui.p.ring(chk.cx(), chk.cy(), 7.0, 1.5, 1.0, c.dim, c.dim);
+            ui.spot(chk.inset(-3.0, -3.0), tr("Mark done"), 8.0, row.toggle_act);
+            rr.cut_left(6.0);
+            ui.text(row.title, rr, 12.0, 500, c.text);
+            inner.cut_top(2.0);
+        }
+        ui.p.fill(add_r, 10.0, c.raised);
+        ui.center(&format!("+ {}", tr("Add")), add_r, 11.5, 600, c.dim);
+        ui.spot(add_r, tr("To do"), 10.0, Act::HomeMode(HomeMode::Classic));
+    }
+
+    // Lower Bento: Memory % + Disk Free rings
+    let sys_row = a.cut_top(64.0).columns(2, 10.0);
+    a.cut_top(10.0);
+    let mem_frac = if st.stats.mem_total > 0 { st.stats.mem_used as f32 / st.stats.mem_total as f32 } else { 0.0 };
+    draw_ring_stat_card(ui, sys_row[0], mem_frac, rgb(0x38bdf8), &format!("{}%", (mem_frac * 100.0).round() as u32), tr("Memory"), Act::Open(What::Widget(Island::Memory)));
+    let (disk_frac, disk_val) = st
+        .stats
+        .disks
+        .first()
+        .map(|d| {
+            let used = if d.total > 0 { 1.0 - (d.free as f32 / d.total as f32) } else { 0.0 };
+            (used, format!("{:.0} GB", d.free as f64 / 1_073_741_824.0))
+        })
+        .unwrap_or((0.0, "—".into()));
+    draw_ring_stat_card(ui, sys_row[1], disk_frac, rgb(0x4ade80), &disk_val, tr("Free"), Act::Open(What::Widget(Island::Disk)));
+
+    // Bluetooth device battery row (up to 2 connected devices with battery)
+    let bt_devs: Vec<_> = st.net.devices.iter().filter(|d| d.connected && d.battery.is_some()).take(2).collect();
+    if !bt_devs.is_empty() {
+        let bt_row = a.cut_top(64.0).columns(2, 10.0);
+        a.cut_top(10.0);
+        for (i, d) in bt_devs.into_iter().enumerate() {
+            let pct = d.battery.unwrap_or(0);
+            let col = if pct <= 20 { c.warn } else { rgb(0x4ade80) };
+            draw_ring_stat_card(ui, bt_row[i], pct as f32 / 100.0, col, &d.name, &format!("{pct}%"), Act::Open(What::Quick(Quick::Bluetooth)));
+        }
+    }
+
+    // Bottom 7-day interactive week strip (click any day -> Calendar view)
+    let strip = a.cut_top(54.0);
+    ui.p.fill(strip, 16.0, c.card);
+    let jalali = st.cfg.general.calendar.is_jalali();
+    let start = if jalali { today.week_start_day(5) } else { today.week_start(st.cfg.general.week_starts_monday) };
+    let cols = strip.inset(6.0, 4.0).columns(7, 4.0);
+    for (i, r) in cols.into_iter().enumerate() {
+        let d = start.add(i as i64);
+        let is_today = d == today;
+        if is_today {
+            ui.p.fill(r, 12.0, rgb(0xf8fafc));
+        }
+        let wd = if jalali { jalali_weekday_short(d.weekday()).to_string() } else { weekday_short(d.weekday()).to_string() };
+        let day_num = if jalali { persian_digits(&d.to_jalali().d.to_string()) } else { d.d.to_string() };
+        let fg = if is_today { rgb(0x111216) } else { c.text };
+        let wd_fg = if is_today { rgb(0x4b5563) } else { c.dim };
+        ui.center(&wd, rect(r.x, r.y + 4.0, r.w, 14.0), 10.0, 500, wd_fg);
+        ui.center(&day_num, rect(r.x, r.y + 20.0, r.w, 20.0), 13.5, 700, fg);
+        ui.spot(r, &day_num, 12.0, Act::HomeMode(HomeMode::Classic));
+    }
+}
+
+fn draw_ring_stat_card(ui: &mut Ui, r: Rect, frac: f32, col: Color, title: &str, sub: &str, act: Act) {
+    let c = ui.c;
+    ui.p.fill(r, 16.0, c.card);
+    let mut inner = r.inset(12.0, 0.0);
+    let ring_box = inner.cut_left(40.0);
+    ui.p.ring(ring_box.cx(), ring_box.cy(), 16.0, 3.8, frac.clamp(0.0, 1.0), col, c.track);
+    inner.cut_left(8.0);
+    ui.text(title, rect(inner.x, inner.cy() - 16.0, inner.w, 18.0), 13.5, 700, c.text);
+    ui.text(sub, rect(inner.x, inner.cy() + 2.0, inner.w, 15.0), 11.5, 400, c.dim);
+    ui.spot(r, title, 16.0, act);
+}
+
+/// Full-bleed album-art Music player (inspired by musique.mp4).
+fn draw_full_music(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let full = ui.p.area();
+    let tint = music_color(st);
+    ui.p.fill_gradient(full, 22.0, &[(0.0, tint.alpha(0.45)), (0.65, c.well.alpha(0.92)), (1.0, c.well)], true);
+    let mut a = full.inset(PAD, PAD);
+
+    // Back button
+    let mut top = a.cut_top(34.0);
+    ui.icon_button(top.cut_left(34.0), g::BACK, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+    a.cut_top(10.0);
+
+    let Some(t) = &st.track else {
+        ui.empty(a, g::HEADPHONES, tr("Nothing playing"), "");
+        return;
+    };
+
+    // Large rounded cover art
+    let art = a.cut_top(246.0).center(246.0, 246.0);
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, art, 20.0, 1.0),
+        None => {
+            ui.p.fill(art, 20.0, c.card);
+            ui.picture(&IconRef::App(t.app.clone()), art.center(96.0, 96.0));
+        }
+    }
+    a.cut_top(16.0);
+
+    ui.text(&t.title, a.cut_top(24.0), 18.0, 700, c.text);
+    ui.text(&t.artist, a.cut_top(18.0), 13.0, 400, c.dim);
+    a.cut_top(14.0);
+
+    // Seek bar + timestamps
+    let pos = t.now();
+    let frac = if t.duration > 0.0 { (pos / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let bar = a.cut_top(6.0);
+    ui.p.fill(bar, 3.0, c.track);
+    if frac > 0.0 {
+        ui.p.fill(rect(bar.x, bar.y, bar.w * frac, bar.h), 3.0, rgb(0xf8fafc));
+    }
+    let s = ui.spot(bar.inset(0.0, -5.0), tr("Seek"), 4.0, Act::Slide(Slide::Seek));
+    s.role = Role::Slider;
+    s.value = frac;
+    s.glow = None;
+    a.cut_top(6.0);
+
+    let mut times = a.cut_top(16.0);
+    ui.text(&countdown(pos as i64), times.cut_left(64.0), 11.0, 500, c.dim);
+    let rem = (t.duration - pos).max(0.0) as i64;
+    ui.right(&format!("-{}", countdown(rem)), times.cut_right(64.0), 11.0, 500, c.dim);
+    a.cut_top(10.0);
+
+    // Transport controls: Prev / Play-Pause / Next
+    let ctrl = a.cut_top(52.0);
+    let mid_btn = ctrl.center(50.0, 50.0);
+    let prev_btn = rect(mid_btn.x - 62.0, mid_btn.y + 5.0, 40.0, 40.0);
+    let next_btn = rect(mid_btn.right() + 22.0, mid_btn.y + 5.0, 40.0, 40.0);
+    ui.icon_button(prev_btn, g::PREV, tr("Previous"), Act::Media(smooth_platform::media::Cmd::Prev));
+    ui.p.circle(mid_btn.cx(), mid_btn.cy(), 24.0, rgb(0xf8fafc));
+    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, mid_btn, 20.0, rgb(0x111216));
+    ui.spot(mid_btn, if t.playing { tr("Pause") } else { tr("Play") }, 24.0, Act::Media(smooth_platform::media::Cmd::Toggle));
+    ui.icon_button(next_btn, g::NEXT, tr("Next"), Act::Media(smooth_platform::media::Cmd::Next));
+    a.cut_top(12.0);
+
+    // Volume slider at bottom
+    ui.slider(a.cut_top(28.0), if st.sound.muted { 0.0 } else { st.sound.volume }, Some(super::bar::volume_glyph(st)), tr("Volume"), Slide::Volume);
+}
+
+/// Tools Hub (Focus, Calendar, To-do, Notifications, Stash, Look Studio).
+fn draw_tools(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut head = a.cut_top(34.0);
+    a.cut_top(10.0);
+    ui.icon_button(head.cut_left(34.0), g::BACK, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+    head.cut_left(8.0);
+    ui.text(tr("Tools"), head, 16.0, 700, c.text);
+
+    // Focus banner
+    let focus_card = a.cut_top(76.0);
+    ui.p.fill(focus_card, 18.0, c.card);
+    let mut fi = focus_card.inset(14.0, 10.0);
+    let ring = fi.cut_right(54.0);
+    let orange = rgb(0xf59e0b);
+    let left_s = st.timer.as_ref().map(|t| t.left().as_secs() as i64).unwrap_or(st.cfg.home.focus_minutes * 60);
+    ui.p.ring(ring.cx(), ring.cy(), 22.0, 4.5, 0.75, orange, c.track);
+    ui.text(tr("Focus"), fi.cut_top(16.0), 11.5, 600, c.dim);
+    ui.text(&countdown(left_s), fi.cut_top(34.0), 26.0, 700, c.text);
+    ui.spot(focus_card, tr("Focus"), 18.0, if st.timer.is_some() { Act::TimerPause } else { Act::Focus });
+    a.cut_top(10.0);
+
+    // 3 quick tiles: Calendar, To do, Notifications
+    let row = a.cut_top(92.0).columns(3, 8.0);
+    a.cut_top(10.0);
+    for (r, gl, title, sub, col, act) in [
+        (row[0], g::CALENDAR, tr("Calendar"), format!("{}", st.agenda(st.today()).len()), rgb(0xef4444), Act::HomeMode(HomeMode::Classic)),
+        (
+            row[1],
+            g::TODO,
+            tr("To do"),
+            format!("{}", st.todos.iter().filter(|t| !t.done).count() + st.google_tasks.iter().filter(|t| !t.done).count()),
+            rgb(0x4ade80),
+            Act::HomeMode(HomeMode::Classic),
+        ),
+        (row[2], g::BELL, tr("Notifications"), format!("{}", st.unread()), rgb(0xf59e0b), Act::Open(What::Widget(Island::Notifications))),
+    ] {
+        ui.p.fill(r, 16.0, c.card);
+        ui.p.icon(gl, rect(r.x + 12.0, r.y + 12.0, 22.0, 22.0), 18.0, col);
+        ui.text(title, rect(r.x + 12.0, r.bottom() - 36.0, r.w - 24.0, 16.0), 12.5, 600, c.text);
+        ui.text(&sub, rect(r.x + 12.0, r.bottom() - 20.0, r.w - 24.0, 14.0), 11.0, 400, c.dim);
+        ui.spot(r, title, 16.0, act);
+    }
+
+    // 2 wide cards: Look Studio & Clipboard
+    let row2 = a.cut_top(86.0).columns(2, 8.0);
+    a.cut_top(10.0);
+    for (r, title, sub, act) in [(row2[0], tr("Look"), st.cfg.look.panel_style.name(), Act::Open(What::Quick(Quick::Look))), (row2[1], tr("Clipboard"), tr("Win+V"), Act::Open(What::Clips))] {
+        ui.p.fill(r, 16.0, c.card);
+        ui.text(title, rect(r.x + 14.0, r.y + 14.0, r.w - 28.0, 18.0), 14.0, 700, c.text);
+        ui.text(sub, rect(r.x + 14.0, r.y + 36.0, r.w - 28.0, 16.0), 11.5, 400, c.dim);
+        ui.spot(r, title, 16.0, act);
+    }
+
+    // Bottom Settings pill
+    let set_r = a.cut_top(48.0);
+    ui.p.fill(set_r, 16.0, c.card);
+    ui.center(tr("Settings"), set_r, 13.0, 600, c.text);
+    ui.spot(set_r, tr("Settings"), 16.0, Act::Open(What::Settings(Page::General)));
 }

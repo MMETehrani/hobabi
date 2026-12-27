@@ -669,6 +669,25 @@ impl App {
                     util::run("explorer.exe", "", false);
                 }
             }),
+            Act::LookSelectPanel(p) => {
+                self.st.look_panel = p;
+                self.dirty |= topic::VIEW;
+            }
+            Act::LookApplyStyle(style, everywhere) => {
+                if everywhere {
+                    self.st.cfg.look.set_style_everywhere(style);
+                } else {
+                    let p = self.st.look_panel;
+                    self.st.cfg.look.set_panel_style(p, style);
+                }
+                self.save();
+                self.dirty |= topic::ALL;
+            }
+            Act::HomeMode(mode) => {
+                self.st.home_mode = mode;
+                self.set_field(None);
+                self.dirty |= topic::VIEW;
+            }
         }
     }
 

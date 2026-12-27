@@ -35,13 +35,28 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\Hobabi`, or `HOBABI_HOME` / `SMOOTH_HOME` for tests and portable use.
+/// On first run, copies existing `%LOCALAPPDATA%\Smooth` data non-destructively so user settings carry over.
 pub fn data_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("SMOOTH_HOME") {
+    if let Some(p) = std::env::var_os("HOBABI_HOME").or_else(|| std::env::var_os("SMOOTH_HOME")) {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    let dir = base.join(smooth_core::APP);
+    if !dir.exists() {
+        let legacy = base.join("Smooth");
+        if legacy.is_dir() && std::fs::create_dir_all(&dir).is_ok() {
+            if let Ok(entries) = std::fs::read_dir(&legacy) {
+                for entry in entries.flatten() {
+                    let src = entry.path();
+                    if src.is_file() {
+                        let _ = std::fs::copy(&src, dir.join(entry.file_name()));
+                    }
+                }
+            }
+        }
+    }
+    dir
 }
 
 pub fn now() -> i64 {
