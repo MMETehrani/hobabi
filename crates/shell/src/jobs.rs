@@ -78,6 +78,12 @@ pub enum Msg {
     Picked(Option<(Color, i32, i32, bool)>),
     /// Item count in the Windows Recycle Bin changed (triggered by Explorer or bar drops).
     RecycleBin(i64),
+    /// User picked a Markdown Notes vault folder.
+    NotesFolderPicked(Option<String>),
+    /// Markdown notes loaded from the user's vault folder.
+    NotesLoaded(Vec<os::notes::NoteFile>),
+    /// Active or just-finished file in Windows Downloads folder.
+    Download(Option<os::downloads::Download>),
 }
 
 /// A way back to the interface's thread, which it wakes up.

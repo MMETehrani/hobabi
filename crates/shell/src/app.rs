@@ -308,6 +308,9 @@ impl App {
         let recycle_count = util::recycle_bin_count();
         if !run.hands_off {
             util::watch_recycle_bin(link.post(Msg::RecycleBin));
+            if let Some(dir) = st.downloads_dir.clone() {
+                smooth_platform::downloads::watch(dir, link.post(Msg::Download));
+            }
         }
         let mut a = App {
             gfx,
@@ -1342,7 +1345,40 @@ impl App {
                     }
                 }
             }
+            Msg::NotesFolderPicked(dir) => {
+                if let Some(path) = dir {
+                    let p = path.clone();
+                    self.set(move |c| c.home.notes_dir = p.clone());
+                    self.reload_md_notes();
+                }
+            }
+            Msg::NotesLoaded(list) => {
+                self.st.md_notes = list;
+                if self.st.note_selected.as_ref().is_none_or(|p| !self.st.md_notes.iter().any(|n| &n.path == p)) {
+                    self.st.note_selected = self.st.md_notes.first().map(|n| n.path.clone());
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Download(dl) => {
+                if let Some(d) = dl {
+                    let mb = d.bytes as f64 / 1_048_576.0;
+                    let size_s = if mb >= 1.0 { format!("{mb:.1} MB") } else { format!("{} KB", (d.bytes / 1024).max(1)) };
+                    let title = if d.active { tr("Downloading") } else { tr("Download complete") };
+                    self.say(title, &format!("{} · {size_s}", d.name));
+                }
+            }
         }
+    }
+
+    pub fn reload_md_notes(&self) {
+        let dir = self.st.cfg.home.notes_dir.clone();
+        if dir.is_empty() {
+            return;
+        }
+        let link = self.link.clone();
+        util::thread("md-notes", move || {
+            link.send(Msg::NotesLoaded(smooth_platform::notes::load_dir(&dir)));
+        });
     }
 
     // The desktop around.
@@ -1848,6 +1884,9 @@ impl App {
         }
         if fresh || was {
             self.prepare(&what);
+            if matches!(what, What::Notes) {
+                self.reload_md_notes();
+            }
         }
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.

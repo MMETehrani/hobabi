@@ -701,6 +701,18 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
+    if matches!(h.icon, IconRef::Glyph(g::CALC)) {
+        // Spotlight Calculator hero preview card
+        let badge = side.cut_top(22.0);
+        ui.center(h.kind, badge, 11.5, 600, c.accent);
+        side.cut_top(16.0);
+        ui.center(&h.title, side.cut_top(44.0), 30.0, 700, c.text);
+        side.cut_top(6.0);
+        ui.center(&h.sub, side.cut_top(22.0), 12.5, 400, c.dim);
+        side.cut_top(20.0);
+        ui.button(side.cut_top(36.0), Some(g::COPY), tr("Copy"), Kind::Primary, Act::Result(st.selected));
+        return;
+    }
     let file = matches!(h.icon, IconRef::File(_));
     let pic = side.cut_top(if file { 76.0 } else { 62.0 });
     match &h.icon {
@@ -709,7 +721,14 @@ fn results(ui: &mut Ui, mut a: Rect) {
     }
     side.cut_top(10.0);
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
-    ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
+    let badge_w = (ui.p.measure(h.kind, 11.0, 600) + 18.0).min(side.w);
+    let badge_r = side.cut_top(20.0).center(badge_w, 18.0);
+    ui.p.fill(badge_r, 9.0, c.raised);
+    ui.center(h.kind, badge_r, 10.5, 600, c.accent);
+    if !h.sub.is_empty() {
+        side.cut_top(4.0);
+        ui.center(&h.sub, side.cut_top(18.0), 11.5, 400, c.dim);
+    }
     side.cut_top(12.0);
     ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
     for (gl, l, act) in &h.more {

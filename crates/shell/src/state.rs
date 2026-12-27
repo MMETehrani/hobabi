@@ -34,6 +34,7 @@ pub enum PillEventKind {
 pub enum What {
     Island(Island),
     Home,
+    Notes,
     Start,
     /// Separate floating Phone Link companion glass panel beside Start.
     Phone,
@@ -167,6 +168,9 @@ pub enum Field {
     /// Google OAuth credentials in Settings.
     GoogleClientId,
     GoogleClientSecret,
+    /// Markdown Notes search and quick-append input.
+    NoteSearch,
+    NoteAppend,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -316,6 +320,12 @@ pub enum Act {
     LookApplyStyle(smooth_core::config::PanelStyle, bool),
     HomeMode(HomeMode),
     QuickPage(u8),
+    NotesPickFolder,
+    NotesUseDefault,
+    NotesSelectFolder(String),
+    NotesOpen(String),
+    NotesNew,
+    NotesDelete(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -539,6 +549,9 @@ pub struct State {
     pub home_mode: HomeMode,
     pub look_panel: smooth_core::config::LookPanel,
     pub quick_page: u8,
+    pub md_notes: Vec<os::notes::NoteFile>,
+    pub note_folder: String,
+    pub note_selected: Option<String>,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -725,6 +738,9 @@ impl State {
             home_mode: HomeMode::Dashboard,
             look_panel: smooth_core::config::LookPanel::Quick,
             quick_page: 0,
+            md_notes: vec![],
+            note_folder: String::new(),
+            note_selected: None,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

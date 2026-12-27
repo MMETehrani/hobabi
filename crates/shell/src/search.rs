@@ -119,8 +119,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 15] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
+        ("Notes", g::EDIT, Act::Open(What::Notes)),
+        ("Look", g::BRUSH, Act::Open(What::Quick(Quick::Look))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
         ("Restart", g::RESTART, Act::Session(Session::Restart)),
@@ -153,6 +155,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
                 v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
             }
+        }
+    }
+    for n in &st.md_notes {
+        if let Some(s) = search::score(q, &n.title) {
+            let mut h = hit(&n.title, &n.snippet, IconRef::Glyph(g::EDIT), tr("Notes"), Act::NotesOpen(n.path.clone()), s - 15);
+            h.more = vec![(g::EDIT, tr("Open"), Act::Url(n.path.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(n.path.clone()))];
+            v.push(h);
         }
     }
     if let Some(u) = search::as_url(q) {

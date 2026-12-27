@@ -889,22 +889,23 @@ impl Page {
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
-    /// Cascade registered card slices in with staggered GPU spring rise + scale + opacity.
+    /// Cascade registered card slices in with silky, critically-damped GPU spring rise + scale + opacity.
     fn stagger_in(&mut self, cx: &Cx) -> Result<()> {
         if cx.motion.reduced || self.out.stagger.is_empty() {
             return Ok(());
         }
         let k = cx.scale;
-        let rise = if cx.st.cfg.bar.edge == Edge::Bottom { 18.0 } else { -18.0 } * k;
-        let spring = cx.motion.bounce();
-        let fade_t = cx.motion.content_in().max(Duration::from_millis(160));
+        let rise = if cx.st.cfg.bar.edge == Edge::Bottom { 12.0 } else { -12.0 } * k;
+        // High damping (zeta = 0.94): silky smooth deceleration with zero jiggle/oscillation.
+        let spring = Some(Spring::new(15.0, 0.94));
+        let fade_t = cx.motion.content_in().max(Duration::from_millis(150));
         let mut max_delay = Duration::ZERO;
         let mut slices = Vec::with_capacity(self.out.stagger.len());
         for (r, order) in &self.out.stagger {
             // Pad by 1 DIP to keep rounded-corner antialiasing crisp.
             let pr = px(r.inset(-1.0, -1.0), k);
             let Some(v) = self.chrome.slice(pr.x, pr.y, pr.w, pr.h)? else { continue };
-            let delay = Duration::from_millis(*order as u64 * 32);
+            let delay = Duration::from_millis(*order as u64 * 22);
             max_delay = max_delay.max(delay);
             slices.push((v, pr, delay));
         }
@@ -912,12 +913,12 @@ impl Page {
             return Ok(());
         }
         self.chrome.visual.SetIsVisible(false)?;
-        let settle = Instant::now() + max_delay + Duration::from_millis(420);
+        let settle = Instant::now() + max_delay + Duration::from_millis(340);
         let kids = self.root.Children()?;
         for (v, pr, delay) in slices {
             kids.InsertAbove(&v, &self.chrome.visual)?;
             go(&v, h!("Offset.Y"), Some(pr.y + rise), pr.y, spring, delay)?;
-            scale(&v, Some(0.92), 1.0, spring, delay)?;
+            scale(&v, Some(0.965), 1.0, spring, delay)?;
             fade(&v, Some(0.0), 1.0, fade_t, delay)?;
             self.gone.push((self.root.clone(), v.cast()?, settle));
         }

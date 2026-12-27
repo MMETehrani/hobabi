@@ -382,6 +382,9 @@ pub struct Home {
     pub timeline: bool,
     pub event_alerts: bool,
     pub focus_minutes: i64,
+    /// User-chosen folder for local Markdown (`.md`) notes (Obsidian / Drive compatible).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes_dir: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -558,7 +561,19 @@ impl Bar {
 
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, calendar_tab: true, timeline: false, event_alerts: true, focus_minutes: 25 }
+        Self {
+            media: true,
+            timer: true,
+            stash: true,
+            todo: true,
+            notifications: true,
+            calendar: true,
+            calendar_tab: true,
+            timeline: false,
+            event_alerts: true,
+            focus_minutes: 25,
+            notes_dir: String::new(),
+        }
     }
 }
 impl Default for WeatherCfg {

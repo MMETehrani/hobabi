@@ -4,6 +4,7 @@ pub mod clips;
 pub mod home;
 pub mod look;
 pub mod menu;
+pub mod notes;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -52,6 +53,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Notes => tr("Notes").into(),
         What::Start => tr("Start").into(),
         What::Phone => tr("Phone Link").into(),
         What::Code => tr("Login code").into(),
@@ -91,6 +93,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | STATS | NET,
+        What::Notes => VIEW | EDIT,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Phone => VIEW | ICONS,
         What::Code => PILL | VIEW,
@@ -169,6 +172,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, sh, ctx),
+        What::Notes => notes::size(ctx),
         What::Start => start::size(st, sh, ctx),
         What::Phone => (start::PHONE_W, start::size(st, sh, ctx).1.max(490.0)),
         What::Code => bar::CODE_SIZE,
@@ -212,6 +216,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
+        What::Notes => notes::draw(ui),
         What::Start => start::draw(ui),
         What::Phone => start::draw_phone(ui),
         What::Code => bar::code(ui),

@@ -1467,73 +1467,118 @@ fn draw_ring_stat_card(ui: &mut Ui, r: Rect, radius: f32, frac: f32, col: Color,
     ui.spot(r, title, radius.min(18.0), act);
 }
 
-/// Full-bleed album-art Music player (inspired by musique.mp4).
+/// Full-bleed album-art Music player (edge-to-edge cover art + vertical dark scrim + crisp controls).
 fn draw_full_music(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let full = ui.p.area();
     let tint = music_color(st);
-    ui.p.fill_gradient(full, 22.0, &[(0.0, tint.alpha(0.45)), (0.65, c.well.alpha(0.92)), (1.0, c.well)], true);
-    let mut a = full.inset(PAD, PAD);
+    let dark_base = rgb(((tint.r * 0.18).clamp(0.04, 0.22) * 255.0) as u32 * 0x10000 + ((tint.g * 0.16).clamp(0.04, 0.20) * 255.0) as u32 * 0x100 + ((tint.b * 0.16).clamp(0.05, 0.22) * 255.0) as u32);
 
-    // Back button
-    let mut top = a.cut_top(34.0);
-    ui.icon_button(top.cut_left(34.0), g::BACK, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
-    a.cut_top(10.0);
+    // 1. Edge-to-edge album cover art across the upper canvas
+    ui.p.fill(full, 22.0, dark_base);
+    if let Some(k) = &st.cover {
+        let art_box = rect(full.x, full.y, full.w, full.w.min(full.h * 0.72));
+        ui.p.image(&k.1, art_box, 22.0, 1.0);
+    } else if let Some(t) = &st.track {
+        let art_box = rect(full.x, full.y, full.w, full.h * 0.52);
+        ui.p.fill_gradient(art_box, 22.0, &[(0.0, tint.alpha(0.55)), (1.0, dark_base)], false);
+        ui.picture(&IconRef::App(t.app.clone()), art_box.center(88.0, 88.0));
+    }
+    // 2. Smooth vertical dark scrim (false = vertical!) fading art seamlessly into the bottom controls
+    ui.p.fill_gradient(full, 22.0, &[(0.0, rgb(0x000000).alpha(0.32)), (0.28, rgb(0x000000).alpha(0.0)), (0.52, dark_base.alpha(0.72)), (0.72, dark_base.alpha(0.96)), (1.0, dark_base)], false);
+
+    let mut a = full.inset(20.0, 18.0);
+    // Floating circular back pill at top-left
+    let back_btn = a.cut_top(34.0).cut_left(34.0);
+    ui.p.circle(back_btn.cx(), back_btn.cy(), 16.0, rgb(0x000000).alpha(0.42));
+    ui.p.icon(g::LEFT, back_btn, 13.0, rgb(0xf8fafc));
+    ui.spot(back_btn, tr("Back"), 16.0, Act::HomeMode(HomeMode::Dashboard));
 
     let Some(t) = &st.track else {
         ui.empty(a, g::HEADPHONES, tr("Nothing playing"), "");
         return;
     };
 
-    // Large rounded cover art
-    let art = a.cut_top(246.0).center(246.0, 246.0);
-    match &st.cover {
-        Some(k) => ui.p.image(&k.1, art, 20.0, 1.0),
-        None => {
-            ui.p.fill(art, 20.0, c.card);
-            ui.picture(&IconRef::App(t.app.clone()), art.center(96.0, 96.0));
-        }
-    }
+    // Push controls cleanly into the lower half over the rich scrim
+    let bottom_h = 220.0;
+    let spacer = (a.h - bottom_h).max(16.0);
+    a.cut_top(spacer);
+
+    let fg = rgb(0xf8fafc);
+    let dim = rgb(0xf8fafc).alpha(0.68);
+    let track_bg = rgb(0xf8fafc).alpha(0.24);
+
+    // Title & Artist
+    ui.text(&t.title, a.cut_top(26.0), 19.5, 700, fg);
+    ui.text(&t.artist, a.cut_top(20.0), 13.0, 400, dim);
     a.cut_top(16.0);
 
-    ui.text(&t.title, a.cut_top(24.0), 18.0, 700, c.text);
-    ui.text(&t.artist, a.cut_top(18.0), 13.0, 400, c.dim);
-    a.cut_top(14.0);
-
-    // Seek bar + timestamps
+    // Sleek 4px seek bar + timestamps
     let pos = t.now();
     let frac = if t.duration > 0.0 { (pos / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-    let bar = a.cut_top(6.0);
-    ui.p.fill(bar, 3.0, c.track);
+    let bar = a.cut_top(4.5);
+    ui.p.fill(bar, 2.25, track_bg);
     if frac > 0.0 {
-        ui.p.fill(rect(bar.x, bar.y, bar.w * frac, bar.h), 3.0, rgb(0xf8fafc));
+        ui.p.fill(rect(bar.x, bar.y, bar.w * frac, bar.h), 2.25, fg);
     }
-    let s = ui.spot(bar.inset(0.0, -5.0), tr("Seek"), 4.0, Act::Slide(Slide::Seek));
+    let s = ui.spot(bar.inset(0.0, -7.0), tr("Seek"), 4.0, Act::Slide(Slide::Seek));
     s.role = Role::Slider;
     s.value = frac;
     s.glow = None;
-    a.cut_top(6.0);
+    a.cut_top(7.0);
 
     let mut times = a.cut_top(16.0);
-    ui.text(&countdown(pos as i64), times.cut_left(64.0), 11.0, 500, c.dim);
-    let rem = (t.duration - pos).max(0.0) as i64;
-    ui.right(&format!("-{}", countdown(rem)), times.cut_right(64.0), 11.0, 500, c.dim);
-    a.cut_top(10.0);
+    ui.text(&countdown(pos as i64), times.cut_left(64.0), 11.0, 500, dim);
+    if t.duration > 0.0 {
+        let rem = (t.duration - pos).max(0.0) as i64;
+        ui.right(&format!("-{}", countdown(rem)), times.cut_right(64.0), 11.0, 500, dim);
+    }
+    a.cut_top(14.0);
 
-    // Transport controls: Prev / Play-Pause / Next
-    let ctrl = a.cut_top(52.0);
-    let mid_btn = ctrl.center(50.0, 50.0);
-    let prev_btn = rect(mid_btn.x - 62.0, mid_btn.y + 5.0, 40.0, 40.0);
-    let next_btn = rect(mid_btn.right() + 22.0, mid_btn.y + 5.0, 40.0, 40.0);
-    ui.icon_button(prev_btn, g::PREV, tr("Previous"), Act::Media(smooth_platform::media::Cmd::Prev));
-    ui.p.circle(mid_btn.cx(), mid_btn.cy(), 24.0, rgb(0xf8fafc));
-    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, mid_btn, 20.0, rgb(0x111216));
-    ui.spot(mid_btn, if t.playing { tr("Pause") } else { tr("Play") }, 24.0, Act::Media(smooth_platform::media::Cmd::Toggle));
-    ui.icon_button(next_btn, g::NEXT, tr("Next"), Act::Media(smooth_platform::media::Cmd::Next));
+    // Bold minimalist transport controls: Prev / Play-Pause / Next (no heavy white circle)
+    let ctrl = a.cut_top(46.0);
+    let mid_btn = ctrl.center(46.0, 46.0);
+    let prev_btn = rect(mid_btn.x - 68.0, mid_btn.y + 3.0, 40.0, 40.0);
+    let next_btn = rect(mid_btn.right() + 28.0, mid_btn.y + 3.0, 40.0, 40.0);
+    ui.p.icon(g::PREV, prev_btn, 22.0, fg);
+    ui.spot(prev_btn, tr("Previous"), 20.0, Act::Media(smooth_platform::media::Cmd::Prev));
+    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, mid_btn, 28.0, fg);
+    ui.spot(mid_btn, if t.playing { tr("Pause") } else { tr("Play") }, 23.0, Act::Media(smooth_platform::media::Cmd::Toggle));
+    ui.p.icon(g::NEXT, next_btn, 22.0, fg);
+    ui.spot(next_btn, tr("Next"), 20.0, Act::Media(smooth_platform::media::Cmd::Next));
+    a.cut_top(16.0);
+
+    // Sleek minimalist volume bar: [mute] ----o---- [speaker]
+    let mut vol_row = a.cut_top(24.0);
+    let mute_r = vol_row.cut_left(22.0);
+    ui.p.icon(g::MUTE, mute_r, 13.0, dim);
+    ui.spot(mute_r, tr("Mute"), 10.0, Act::Mute);
+    let hi_r = vol_row.cut_right(22.0);
+    ui.p.icon(g::VOLUME[3], hi_r, 13.0, dim);
+    let vbar_area = vol_row.inset(8.0, 0.0);
+    let vbar = rect(vbar_area.x, vbar_area.cy() - 2.0, vbar_area.w, 4.0);
+    let vol = if st.sound.muted { 0.0 } else { st.sound.volume.clamp(0.0, 1.0) };
+    ui.p.fill(vbar, 2.0, track_bg);
+    if vol > 0.0 {
+        ui.p.fill(rect(vbar.x, vbar.y, vbar.w * vol, vbar.h), 2.0, fg);
+    }
+    let vs = ui.spot(vbar_area, tr("Volume"), 6.0, Act::Slide(Slide::Volume));
+    vs.role = Role::Slider;
+    vs.value = vol;
+    vs.glow = None;
     a.cut_top(12.0);
 
-    // Volume slider at bottom
-    ui.slider(a.cut_top(28.0), if st.sound.muted { 0.0 } else { st.sound.volume }, Some(super::bar::volume_glyph(st)), tr("Volume"), Slide::Volume);
+    // Bottom icon toolbar: Dashboard / Audio Output / Open Player
+    let bar_cols = a.cut_top(28.0).columns(3, 8.0);
+    for (r, gl, lbl, act) in [
+        (bar_cols[0], g::HOME, tr("Your day"), Act::HomeMode(HomeMode::Dashboard)),
+        (bar_cols[1], g::HEADPHONES, tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
+        (bar_cols[2], g::APPS, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
+    ] {
+        ui.p.icon(gl, r, 15.0, dim);
+        ui.spot(r, lbl, 12.0, act);
+    }
+    let _ = c;
 }
 
 /// Airy Tools Hub (matching Refract's tall bento Tools layout).
@@ -1585,21 +1630,26 @@ fn draw_tools(ui: &mut Ui) {
         ui.spot(r, title, 18.0, act);
     }
 
-    // 2 tall airy cards: Look Studio & Clipboard
+    // 2 tall airy cards: Notes & Look Studio
     let row2 = a.cut_top(128.0).columns(2, 10.0);
     ui.stagger(row2[0], 5);
     ui.stagger(row2[1], 6);
     a.cut_top(12.0);
-    for (r, title, sub, act) in [(row2[0], tr("Look"), st.cfg.look.panel_style.name(), Act::Open(What::Quick(Quick::Look))), (row2[1], tr("Clipboard"), tr("Win+V"), Act::Open(What::Clips))] {
+    let notes_sub = if st.cfg.home.notes_dir.is_empty() { tr("Write something down").to_string() } else { format!("{} {}", st.md_notes.len(), tr("Notes")) };
+    for (r, title, sub, act) in [(row2[0], tr("Notes"), notes_sub.as_str(), Act::Open(What::Notes)), (row2[1], tr("Look"), st.cfg.look.panel_style.name(), Act::Open(What::Quick(Quick::Look)))] {
         ui.p.fill(r, 18.0, c.card);
         ui.text(title, rect(r.x + 14.0, r.y + 14.0, r.w - 28.0, 18.0), 14.5, 700, c.text);
         ui.text(sub, rect(r.x + 14.0, r.y + 36.0, r.w - 28.0, 16.0), 12.0, 400, c.dim);
         ui.spot(r, title, 18.0, act);
     }
 
-    // Clean inline utility rows (Calculator / Task Manager)
-    for (idx, (lbl, hint, act)) in [(tr("Calculator"), "5 × 6, Enter", Act::Open(What::Start)), (tr("Task Manager"), "CPU · Memory", Act::Url("taskmgr.exe".into()))].into_iter().enumerate() {
-        let mut r = a.cut_top(38.0);
+    // Clean inline utility rows (Clipboard / Calculator / Task Manager)
+    for (idx, (lbl, hint, act)) in
+        [(tr("Clipboard"), tr("Win+V"), Act::Open(What::Clips)), (tr("Calculator"), "5 × 6, Enter", Act::Open(What::Start)), (tr("Task Manager"), "CPU · Memory", Act::Url("taskmgr.exe".into()))]
+            .into_iter()
+            .enumerate()
+    {
+        let mut r = a.cut_top(34.0);
         ui.stagger(r, 7 + idx as u8);
         let hw = ui.p.measure(hint, 12.0, 400) + 12.0;
         ui.text(hint, r.cut_right(hw), 12.0, 400, c.dim);
@@ -1607,11 +1657,11 @@ fn draw_tools(ui: &mut Ui) {
         ui.spot(rect(r.x, r.y, r.w + hw, r.h), lbl, 10.0, act);
         a.cut_top(2.0);
     }
-    a.cut_top(6.0);
+    a.cut_top(4.0);
 
     // Bottom Settings pill
-    let set_r = a.cut_top(50.0);
-    ui.stagger(set_r, 9);
+    let set_r = a.cut_top(48.0);
+    ui.stagger(set_r, 10);
     ui.p.fill(set_r, 16.0, c.card);
     let mut si = set_r.inset(14.0, 0.0);
     ui.p.icon(g::SETTINGS, si.cut_left(24.0), 16.0, c.dim);

@@ -692,6 +692,53 @@ impl App {
                 self.st.quick_page = p % 2;
                 self.dirty |= topic::VIEW;
             }
+            Act::NotesPickFolder => {
+                let init = self.st.cfg.home.notes_dir.clone();
+                let link = self.link.clone();
+                util::thread("pick-notes-folder", move || {
+                    link.send(jobs::Msg::NotesFolderPicked(smooth_platform::notes::pick_folder(&init)));
+                });
+            }
+            Act::NotesUseDefault => {
+                if let Some(dir) = smooth_platform::notes::default_dir() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let d = dir.clone();
+                    self.set(move |c| c.home.notes_dir = d.clone());
+                    self.reload_md_notes();
+                }
+            }
+            Act::NotesSelectFolder(f) => {
+                self.st.note_folder = f;
+                self.dirty |= topic::VIEW;
+            }
+            Act::NotesOpen(path) => {
+                self.st.note_selected = Some(path);
+                if self.panel() != Some(&What::Notes) {
+                    self.open(What::Notes, Some(at.monitor), None);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::NotesNew => {
+                let dir = self.st.cfg.home.notes_dir.clone();
+                let folder = self.st.note_folder.clone();
+                if !dir.is_empty() {
+                    if let Ok(note) = smooth_platform::notes::create_note(&dir, &folder) {
+                        self.st.note_selected = Some(note.path.clone());
+                        self.st.md_notes.insert(0, note);
+                        self.set_field(Some(Field::NoteAppend));
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
+            Act::NotesDelete(path) => {
+                if smooth_platform::notes::delete_note(&path).is_ok() {
+                    self.st.md_notes.retain(|n| n.path != path);
+                    if self.st.note_selected.as_deref() == Some(path.as_str()) {
+                        self.st.note_selected = self.st.md_notes.first().map(|n| n.path.clone());
+                    }
+                    self.dirty |= topic::VIEW;
+                }
+            }
         }
     }
 
@@ -945,7 +992,28 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
-            Field::GoogleClientId | Field::GoogleClientSecret => self.set_field(None),
+            Field::GoogleClientId | Field::GoogleClientSecret | Field::NoteSearch => self.set_field(None),
+            Field::NoteAppend => {
+                if !text.is_empty() {
+                    let target_path = self.st.note_selected.clone().or_else(|| self.st.md_notes.first().map(|n| n.path.clone()));
+                    if let Some(path) = target_path {
+                        if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
+                            if !note.body.ends_with('\n') && !note.body.is_empty() {
+                                note.body.push('\n');
+                            }
+                            note.body.push_str(&text);
+                            note.body.push('\n');
+                            let stem = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
+                            let (title, snippet) = smooth_platform::notes::parse_meta(&note.body, stem);
+                            note.title = title;
+                            note.snippet = snippet;
+                            let _ = smooth_platform::notes::save_note(&path, &note.body);
+                        }
+                    }
+                    clear(self);
+                    self.dirty |= topic::VIEW;
+                }
+            }
         }
     }
     fn save_selected_clip_note(&mut self) {
