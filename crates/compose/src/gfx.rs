@@ -185,4 +185,22 @@ impl Layer {
     pub fn brush(&self) -> &CompositionSurfaceBrush {
         &self.brush
     }
+    /// Create a lightweight GPU slice visual displaying `(x, y, w, h)` (in physical pixels)
+    /// from this layer's existing drawing surface, with zero extra Direct2D painting.
+    pub fn slice(&self, x: f32, y: f32, w: f32, h: f32) -> Result<Option<SpriteVisual>> {
+        let surf = self.surface.borrow();
+        let Some(s) = surf.as_ref() else { return Ok(None) };
+        let c = &self.gfx.compositor;
+        let b = c.CreateSurfaceBrushWithSurface(s)?;
+        b.SetStretch(CompositionStretch::None)?;
+        b.SetHorizontalAlignmentRatio(0.0)?;
+        b.SetVerticalAlignmentRatio(0.0)?;
+        b.SetOffset(Vector2 { X: -x, Y: -y })?;
+        let v = c.CreateSpriteVisual()?;
+        v.SetBrush(&b)?;
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        v.SetOffset(windows_numerics::Vector3 { X: x, Y: y, Z: 0.0 })?;
+        v.SetCenterPoint(windows_numerics::Vector3 { X: w * 0.5, Y: h * 0.5, Z: 0.0 })?;
+        Ok(Some(v))
+    }
 }

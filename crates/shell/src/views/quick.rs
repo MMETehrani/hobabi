@@ -61,12 +61,12 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             let tray_h = if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 };
             let core = match style {
-                PanelStyle::Onde => 28.0 + 2.0 * 60.0 + 8.0 + 12.0 + 148.0 + sliders * 48.0 + 12.0 + 40.0,
+                PanelStyle::Onde => 28.0 + 2.0 * 58.0 + 8.0 + 10.0 + 216.0 + sliders * 48.0 + 12.0 + 40.0,
                 PanelStyle::Pebbles => 92.0 + 10.0 + 128.0 + 10.0 + 54.0 + 12.0 + 40.0,
-                PanelStyle::Graphite => 76.0 + 10.0 + sliders * 64.0 + 148.0 + 10.0 + 40.0,
+                PanelStyle::Graphite => 76.0 + 10.0 + sliders * 64.0 + 216.0 + 10.0 + 40.0,
                 PanelStyle::Ink => 58.0 + 144.0 + sliders * 34.0 + 12.0 + 44.0,
-                PanelStyle::Glow => 126.0 + 10.0 + 2.0 * 54.0 + 8.0 + 144.0 + 10.0 + 40.0,
-                PanelStyle::Poster => sliders * 72.0 + 10.0 + 2.0 * 52.0 + 8.0 + 144.0 + 10.0 + 40.0,
+                PanelStyle::Glow => 126.0 + 10.0 + 2.0 * 52.0 + 8.0 + 216.0 + 10.0 + 40.0,
+                PanelStyle::Poster => sliders * 72.0 + 10.0 + 2.0 * 50.0 + 8.0 + 216.0 + 10.0 + 40.0,
             };
             PAD * 2.0 + core + tray_h
         }
@@ -116,17 +116,17 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     ui.text(title, h, 15.0, 600, ui.c.text);
 }
 
-/// A wide tile: the left part switches, the arrow leads further.
+/// A wide tile: sleek neutral card with glowing circular icon badge on the left and chevron on the right.
 #[allow(clippy::too_many_arguments)]
 fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
-    ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
+    ui.p.fill(r, 17.0, c.card);
     let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
     s.role = Role::Toggle(on);
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
-    ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
+    ui.p.circle(i.cx(), i.cy(), 18.0, if on { rgb(0x38bdf8) } else { c.track });
+    ui.p.icon(glyph, i, 16.0, if on { rgb(0x0b1220) } else { c.text });
     a.cut_left(10.0);
     if let Some(m) = more {
         let b = a.cut_right(22.0);
@@ -208,6 +208,7 @@ fn draw_tray_section(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
     let icons = tray(st);
     if !icons.is_empty() {
+        let start_y = a.y;
         let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
         let label = tr("Pin icons");
         let width = ui.p.measure(label, 13.0, 600) + 40.0;
@@ -218,6 +219,9 @@ fn draw_tray_section(ui: &mut Ui, a: &mut Rect) {
                 tray_icon(ui, *i, r.center(38.0, 38.0));
             }
         }
+        if !ui.out.stagger.is_empty() {
+            ui.stagger(rect(a.x, start_y, a.w, a.y - start_y), 5);
+        }
         a.cut_top(8.0);
     }
 }
@@ -225,6 +229,9 @@ fn draw_tray_section(ui: &mut Ui, a: &mut Rect) {
 fn draw_footer(ui: &mut Ui, mut foot: Rect) {
     let c = ui.c;
     let cols = foot.cut_top(38.0);
+    if !ui.out.stagger.is_empty() {
+        ui.stagger(cols, 6);
+    }
     let mut left = cols;
     let right_icons = left.cut_right(112.0);
     let mut ri = right_icons;
@@ -253,8 +260,9 @@ fn numeric_pill_slider(ui: &mut Ui, r: Rect, v: f32, glyph: char, label: &str, s
     }
     ui.p.icon(glyph, rect(r.x + 8.0, r.y, 26.0, r.h), 15.0, if fw >= 34.0 { on_fill } else { c.text });
     let num = format!("{}", (v * 100.0).round() as u32);
-    let num_r = rect(r.right() - 40.0, r.y, 32.0, r.h);
-    ui.center(&num, num_r, 12.5, 700, if fw > r.w - 36.0 { on_fill } else { c.dim });
+    let num_r = rect(r.right() - 44.0, r.y, 34.0, r.h);
+    let covered = fw >= r.w - 42.0;
+    ui.center(&num, num_r, 12.5, 700, if covered { on_fill } else { c.dim });
     let s = ui.spot(r, label, 15.0, Act::Slide(slide));
     s.role = Role::Slider;
     s.value = v;
@@ -266,6 +274,7 @@ fn main_onde(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
     // Top battery bar (84% · On battery)
     let mut top = a.cut_top(22.0);
+    ui.stagger(top, 0);
     if let Some(b) = &st.battery {
         ui.text(&smooth_core::i18n::percent(b.percent), top.cut_left(64.0), 15.0, 700, c.text);
         ui.p.icon(battery_glyph(b), top.cut_right(26.0), 17.0, c.text);
@@ -278,13 +287,18 @@ fn main_onde(ui: &mut Ui, a: &mut Rect) {
     a.cut_top(6.0);
 
     let (w_gl, w_title, w_sub, w_on, w_act, w_more) = wifi_info(st);
-    wide(ui, a.cut_top(58.0), w_gl, w_title, &w_sub, w_on, w_act, w_more);
+    let w_r = a.cut_top(58.0);
+    ui.stagger(w_r, 1);
+    wide(ui, w_r, w_gl, w_title, &w_sub, w_on, w_act, w_more);
     a.cut_top(8.0);
     let (b_sub, b_on, b_act, b_more) = bt_info(st);
-    wide(ui, a.cut_top(58.0), g::BLUETOOTH, "Bluetooth", &b_sub, b_on, b_act, b_more);
+    let b_r = a.cut_top(58.0);
+    ui.stagger(b_r, 2);
+    wide(ui, b_r, g::BLUETOOTH, "Bluetooth", &b_sub, b_on, b_act, b_more);
     a.cut_top(10.0);
 
-    let mut tiles = a.cut_top(148.0);
+    let mut tiles = a.cut_top(216.0);
+    ui.stagger(tiles, 3);
     if st.mixer {
         let label = tr("Volume mixer");
         ui.text(label, tiles.cut_top(26.0).inset(4.0, 0.0), 12.5, 600, c.dim);
@@ -296,6 +310,7 @@ fn main_onde(ui: &mut Ui, a: &mut Rect) {
     a.cut_top(6.0);
 
     let mut vol_row = a.cut_top(40.0);
+    ui.stagger(vol_row, 4);
     let mix_btn = vol_row.cut_right(40.0);
     vol_row.cut_right(8.0);
     numeric_pill_slider(ui, vol_row, if st.sound.muted { 0.0 } else { st.sound.volume }, volume_glyph(st), tr("Volume"), Slide::Volume);
@@ -306,6 +321,7 @@ fn main_onde(ui: &mut Ui, a: &mut Rect) {
 
     if let Some(s) = brightness(st, ui.ctx) {
         let mut br_row = a.cut_top(40.0);
+        ui.stagger(br_row, 4);
         let pwr_btn = br_row.cut_right(40.0);
         br_row.cut_right(8.0);
         numeric_pill_slider(ui, br_row, s.level, g::SUN, tr("Brightness"), Slide::Brightness(s.monitor));
@@ -434,7 +450,7 @@ fn main_graphite(ui: &mut Ui, a: &mut Rect) {
         notch_slider(ui, a.cut_top(56.0), tr("Brightness"), s.level, Slide::Brightness(s.monitor));
         a.cut_top(8.0);
     }
-    shortcuts(ui, a.cut_top(148.0));
+    shortcuts(ui, a.cut_top(216.0));
     a.cut_top(10.0);
 }
 
@@ -526,7 +542,7 @@ fn main_glow(ui: &mut Ui, a: &mut Rect) {
     wide(ui, a.cut_top(52.0), g::BLUETOOTH, "Bluetooth", &b_sub, b_on, b_act, b_more);
     a.cut_top(10.0);
 
-    shortcuts(ui, a.cut_top(144.0));
+    shortcuts(ui, a.cut_top(216.0));
     a.cut_top(10.0);
 }
 
@@ -565,34 +581,61 @@ fn main_poster(ui: &mut Ui, a: &mut Rect) {
     let (b_sub, b_on, b_act, b_more) = bt_info(st);
     wide(ui, a.cut_top(50.0), g::BLUETOOTH, "Bluetooth", &b_sub, b_on, b_act, b_more);
     a.cut_top(10.0);
-    shortcuts(ui, a.cut_top(144.0));
+    shortcuts(ui, a.cut_top(216.0));
     a.cut_top(10.0);
 }
 
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
-    let tiles: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
+    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
+    let page0: [(char, &str, Option<bool>, Act); 12] = [
+        (g::GLOBE, tr("Airplane"), None, Act::Url("ms-settings:network-airplanemode".into())),
+        (g::LEAF, tr("Saver"), Some(saver), Act::Open(What::Quick(Quick::Power))),
+        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
         (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
+        (g::WIFI[4], tr("Hotspot"), None, Act::Url("ms-settings:network-mobilehotspot".into())),
+        (g::SHIELD, "VPN", None, Act::Url("ms-settings:network-vpn".into())),
+        (g::SCREEN, tr("Displays"), None, Act::Url("ms-settings:display".into())),
+        (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
+        (g::PICTURE, tr("Snip"), None, Act::Url("ms-screenclip:".into())),
+        (g::CAMERA, tr("Record"), None, Act::Url("ms-screenclip:".into())),
+        (g::HEADPHONES, tr("Sound"), None, Act::Open(What::Quick(Quick::Sound))),
+        (g::ACCESS, tr("Access"), None, Act::Url("ms-settings:easeofaccess".into())),
+    ];
+    let page1: [(char, &str, Option<bool>, Act); 8] = [
+        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
             let dark = c.dark;
             Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
         }),
-        (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
-        (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
+        (g::CPU, tr("Task Manager"), None, Act::Url("taskmgr.exe".into())),
+        (g::STASH, tr("Clipboard"), None, Act::Open(What::Clips)),
+        (g::SPEED, tr("Power"), None, Act::Open(What::Quick(Quick::Power))),
+        (g::BLUETOOTH, "Bluetooth", None, Act::Open(What::Quick(Quick::Bluetooth))),
+        (g::SETTINGS, tr("Settings"), None, Act::Open(What::Settings(Page::General))),
     ];
-    let mut it = tiles.into_iter();
-    for _ in 0..2 {
-        for r in a.cut_top(66.0).columns(4, 8.0) {
+    let list: Vec<(char, &str, Option<bool>, Act)> = if st.quick_page == 0 { page0.into() } else { page1.into() };
+    let mut it = list.into_iter();
+    for _ in 0..3 {
+        for r in a.cut_top(60.0).columns(4, 7.0) {
             if let Some((gl, l, on, act)) = it.next() {
                 small(ui, r, gl, l, on, act);
             }
         }
-        a.cut_top(8.0);
+        a.cut_top(6.0);
+    }
+    // Page indicator pills (• •) — click to switch pages
+    let dots = a.cut_top(14.0);
+    let mut dx = dots.cx() - 16.0;
+    for p in 0..2u8 {
+        let on = st.quick_page == p;
+        let w = if on { 18.0 } else { 7.0 };
+        let r = rect(dx, dots.cy() - 2.5, w, 5.0);
+        ui.p.fill(r, 2.5, if on { c.text } else { c.faint.alpha(0.55) });
+        ui.spot(r.inset(-4.0, -5.0), tr("Next"), 6.0, Act::QuickPage(p));
+        dx += w + 6.0;
     }
 }
 

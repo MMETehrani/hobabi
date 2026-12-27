@@ -331,6 +331,8 @@ pub struct Page {
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
+    /// Temporary slices during a staggered GPU entrance; `chrome.visual` becomes visible again at this instant.
+    reveal_chrome: Option<Instant>,
     turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
@@ -359,6 +361,7 @@ impl Page {
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
+            reveal_chrome: None,
             turned: false,
             held: None,
             out: Out::default(),
@@ -886,7 +889,47 @@ impl Page {
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
+    /// Cascade registered card slices in with staggered GPU spring rise + scale + opacity.
+    fn stagger_in(&mut self, cx: &Cx) -> Result<()> {
+        if cx.motion.reduced || self.out.stagger.is_empty() {
+            return Ok(());
+        }
+        let k = cx.scale;
+        let rise = if cx.st.cfg.bar.edge == Edge::Bottom { 18.0 } else { -18.0 } * k;
+        let spring = cx.motion.bounce();
+        let fade_t = cx.motion.content_in().max(Duration::from_millis(160));
+        let mut max_delay = Duration::ZERO;
+        let mut slices = Vec::with_capacity(self.out.stagger.len());
+        for (r, order) in &self.out.stagger {
+            // Pad by 1 DIP to keep rounded-corner antialiasing crisp.
+            let pr = px(r.inset(-1.0, -1.0), k);
+            let Some(v) = self.chrome.slice(pr.x, pr.y, pr.w, pr.h)? else { continue };
+            let delay = Duration::from_millis(*order as u64 * 32);
+            max_delay = max_delay.max(delay);
+            slices.push((v, pr, delay));
+        }
+        if slices.is_empty() {
+            return Ok(());
+        }
+        self.chrome.visual.SetIsVisible(false)?;
+        let settle = Instant::now() + max_delay + Duration::from_millis(420);
+        let kids = self.root.Children()?;
+        for (v, pr, delay) in slices {
+            kids.InsertAbove(&v, &self.chrome.visual)?;
+            go(&v, h!("Offset.Y"), Some(pr.y + rise), pr.y, spring, delay)?;
+            scale(&v, Some(0.92), 1.0, spring, delay)?;
+            fade(&v, Some(0.0), 1.0, fade_t, delay)?;
+            self.gone.push((self.root.clone(), v.cast()?, settle));
+        }
+        self.reveal_chrome = Some(settle);
+        Ok(())
+    }
+
     fn tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.reveal_chrome.is_some_and(|t| now >= t) {
+            self.reveal_chrome = None;
+            let _ = self.chrome.visual.SetIsVisible(true);
+        }
         // Touching the compositor without need would wake this thread again, forever.
         self.gone.retain(|(host, v, t)| {
             if now >= *t {
@@ -896,10 +939,7 @@ impl Page {
         });
         let a = self.gone.iter().map(|g| g.2).min();
         let b = self.body.as_mut().and_then(|b| b.tick(now));
-        match (a, b) {
-            (Some(x), Some(y)) => Some(x.min(y)),
-            (x, y) => x.or(y),
-        }
+        [a, b, self.reveal_chrome].into_iter().flatten().min()
     }
 }
 
@@ -929,6 +969,7 @@ impl Surface {
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, morph_from: None };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
+        s.page.stagger_in(cx)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
@@ -964,8 +1005,12 @@ impl Surface {
                 next.ring = Some(f);
             }
             next.paint(cx, &self.glass, what, r, false)?;
+            let has_stagger = !cx.motion.reduced && !next.out.stagger.is_empty();
+            if has_stagger {
+                next.stagger_in(cx)?;
+            }
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
-            if !into.is_zero() {
+            if !into.is_zero() && !has_stagger {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
                     fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;

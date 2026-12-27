@@ -688,6 +688,10 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
+            Act::QuickPage(p) => {
+                self.st.quick_page = p % 2;
+                self.dirty |= topic::VIEW;
+            }
         }
     }
 

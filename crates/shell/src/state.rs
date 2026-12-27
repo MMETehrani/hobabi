@@ -315,6 +315,7 @@ pub enum Act {
     LookSelectPanel(smooth_core::config::LookPanel),
     LookApplyStyle(smooth_core::config::PanelStyle, bool),
     HomeMode(HomeMode),
+    QuickPage(u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -537,6 +538,7 @@ pub struct State {
     pub tab: Tab,
     pub home_mode: HomeMode,
     pub look_panel: smooth_core::config::LookPanel,
+    pub quick_page: u8,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -722,6 +724,7 @@ impl State {
             tab: Tab::Calendar,
             home_mode: HomeMode::Dashboard,
             look_panel: smooth_core::config::LookPanel::Quick,
+            quick_page: 0,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

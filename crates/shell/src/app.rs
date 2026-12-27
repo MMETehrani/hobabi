@@ -627,8 +627,9 @@ impl App {
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let home_open = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
                 let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
+                    disks: widget == Some(Island::Disk) || disk_bar || home_open || self.st.stats.disks.is_empty(),
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
                         Some(Island::Memory) => Some(true),

@@ -214,6 +214,8 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+    /// Card regions to cascade in with staggered GPU spring entrance motion on page open/switch.
+    pub stagger: Vec<(Rect, u8)>,
 }
 
 pub struct Ui<'a, 'p> {
@@ -244,6 +246,10 @@ pub enum Kind {
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
+    }
+    /// Register a card region for staggered GPU spring entrance animation when this page opens.
+    pub fn stagger(&mut self, r: Rect, order: u8) {
+        self.out.stagger.push((r, order));
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }

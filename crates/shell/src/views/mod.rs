@@ -90,7 +90,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | STATS | NET,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Phone => VIEW | ICONS,
         What::Code => PILL | VIEW,
@@ -153,7 +153,7 @@ pub fn key(st: &State, w: &What) -> Key {
             (if st.toast_in_notifs() { st.toast.as_ref().map_or_else(|| "nt".into(), |t| format!("nt{}{}", t.note.id, t.note.title)) } else { "nc".into() }, String::new())
         }
         What::Island(i) => (format!("{i:?}"), String::new()),
-        What::Home => ("home".into(), format!("{:?}:{}:{}", st.tab, st.google_list.as_deref().unwrap_or(""), st.todo_show_done)),
+        What::Home => (format!("home:{:?}", st.home_mode), format!("{:?}:{}:{}", st.tab, st.google_list.as_deref().unwrap_or(""), st.todo_show_done)),
         What::Clips => ("clips".into(), format!("{:?}:{}", st.sort, st.clip_cat.as_deref().unwrap_or(""))),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}", st.start_tab)),
