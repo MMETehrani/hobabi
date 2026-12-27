@@ -1187,7 +1187,50 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::NoteAppend => self.sync_active_note_line(),
             _ => {}
+        }
+    }
+
+    pub fn focus_note_line(&mut self, path: &str, idx: usize) {
+        self.st.note_selected = Some(path.to_string());
+        let line_text = if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
+            let mut lines: Vec<String> = if note.body.is_empty() { vec![String::new()] } else { note.body.lines().map(|s| s.to_string()).collect() };
+            let clamped = if idx == usize::MAX {
+                lines.push(String::new());
+                note.body = lines.join("\n") + "\n";
+                lines.len() - 1
+            } else {
+                idx.min(lines.len().saturating_sub(1))
+            };
+            self.st.note_edit_line = Some(clamped);
+            lines.get(clamped).cloned().unwrap_or_default()
+        } else {
+            self.st.note_edit_line = Some(0);
+            String::new()
+        };
+        self.st.drafts.insert(Field::NoteAppend, TextBox::new(&line_text));
+        self.set_field(Some(Field::NoteAppend));
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
+
+    pub fn sync_active_note_line(&mut self) {
+        let Some(idx) = self.st.note_edit_line else { return };
+        let Some(path) = self.st.note_selected.clone() else { return };
+        let text = self.st.draft(Field::NoteAppend).to_string();
+        if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
+            let mut lines: Vec<String> = if note.body.is_empty() { vec![String::new()] } else { note.body.lines().map(|s| s.to_string()).collect() };
+            while lines.len() <= idx {
+                lines.push(String::new());
+            }
+            lines[idx] = text;
+            note.body = lines.join("\n") + "\n";
+            let stem = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
+            let (title, snippet) = smooth_platform::notes::parse_meta(&note.body, stem);
+            note.title = title;
+            note.snippet = snippet;
+            let _ = smooth_platform::notes::save_note(&path, &note.body);
+            self.dirty |= topic::VIEW;
         }
     }
 
@@ -1274,6 +1317,30 @@ impl App {
             }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
+            VK_UP | VK_DOWN if self.st.field == Some(Field::NoteAppend) && self.focus.is_none() => {
+                if let (Some(path), Some(cur)) = (self.st.note_selected.clone(), self.st.note_edit_line) {
+                    let total = self.st.md_notes.iter().find(|n| n.path == path).map_or(1, |n| n.body.lines().count().max(1));
+                    let next = if k == VK_UP { cur.saturating_sub(1) } else { (cur + 1).min(total - 1) };
+                    if next != cur {
+                        self.focus_note_line(&path, next);
+                    }
+                }
+                return;
+            }
+            VK_BACK if self.st.field == Some(Field::NoteAppend) && self.st.draft(Field::NoteAppend).is_empty() && self.st.note_edit_line.is_some_and(|i| i > 0) => {
+                if let (Some(path), Some(cur)) = (self.st.note_selected.clone(), self.st.note_edit_line) {
+                    if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
+                        let mut lines: Vec<String> = note.body.lines().map(|s| s.to_string()).collect();
+                        if cur < lines.len() {
+                            lines.remove(cur);
+                            note.body = lines.join("\n") + "\n";
+                            let _ = smooth_platform::notes::save_note(&path, &note.body);
+                        }
+                    }
+                    self.focus_note_line(&path, cur - 1);
+                }
+                return;
+            }
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
                 if n > 0 {

@@ -129,6 +129,10 @@ pub enum Island {
     Tray,
     #[serde(alias = "Desktop")]
     ShowDesktop,
+    /// Dynamic on-demand bar pill shown only while a download is active or just finished.
+    Downloads,
+    /// Dynamic on-demand bar pill shown only while a Discord / voice call is active.
+    Call,
 }
 
 impl Island {
@@ -150,7 +154,7 @@ impl Island {
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Downloads | Island::Call)
     }
 }
 

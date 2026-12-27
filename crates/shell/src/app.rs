@@ -653,6 +653,13 @@ impl App {
                         self.close(false);
                     }
                 }
+                if self.st.download.as_ref().is_some_and(|(d, t)| !d.active && now.saturating_duration_since(*t) >= Duration::from_secs(12)) {
+                    self.st.download = None;
+                    if self.panel() == Some(&What::Widget(Island::Downloads)) {
+                        self.close(false);
+                    }
+                    self.dirty |= topic::VIEW;
+                }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
             }
@@ -1095,8 +1102,32 @@ impl App {
                 }
             }
             Msg::InUse(v) => {
+                // Detect active Discord / voice call automatically from Windows microphone privacy state.
+                let mut close_call = false;
+                if let Some(exe) = v.microphone.first().cloned() {
+                    let app_name = std::path::Path::new(&exe)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(|s| {
+                            let mut chars = s.chars();
+                            match chars.next() {
+                                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                                None => s.to_string(),
+                            }
+                        })
+                        .unwrap_or_else(|| tr("Call").to_string());
+                    let same = st.call.as_ref().is_some_and(|c| c.exe.eq_ignore_ascii_case(&exe));
+                    if !same {
+                        st.call = Some(ActiveCall { app: app_name, exe, started: Instant::now() });
+                    }
+                } else if st.call.take().is_some() {
+                    close_call = true;
+                }
                 st.in_use = v;
-                self.dirty |= topic::PRIVACY;
+                if close_call && self.panel() == Some(&What::Widget(Island::Call)) {
+                    self.close(false);
+                }
+                self.dirty |= topic::PRIVACY | topic::VIEW;
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -1361,10 +1392,12 @@ impl App {
             }
             Msg::Download(dl) => {
                 if let Some(d) = dl {
-                    let mb = d.bytes as f64 / 1_048_576.0;
-                    let size_s = if mb >= 1.0 { format!("{mb:.1} MB") } else { format!("{} KB", (d.bytes / 1024).max(1)) };
-                    let title = if d.active { tr("Downloading") } else { tr("Download complete") };
-                    self.say(title, &format!("{} · {size_s}", d.name));
+                    let done = !d.active;
+                    self.st.download = Some((d, Instant::now()));
+                    if done {
+                        self.after(Tick::Pill, 12_000);
+                    }
+                    self.dirty |= topic::PILL | topic::VIEW;
                 }
             }
         }
@@ -1917,7 +1950,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound) | What::Home);
+        let watch = matches!(w, What::Quick(Quick::Sound) | What::Home | What::Widget(Island::Call));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {

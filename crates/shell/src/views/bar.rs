@@ -197,6 +197,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Downloads | Island::Call => Some((super::settings::island_name(i).into(), Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -325,6 +326,49 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Downloads => {
+            f.gap(10.0);
+            let active = st.download.as_ref().is_some_and(|(d, _)| d.active);
+            let ring_col = if active { smooth_core::color::rgb(0x38bdf8) } else { smooth_core::color::rgb(0x4ade80) };
+            f.add(24.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 10.5, 2.2, if active { 0.72 } else { 1.0 }, ring_col, c.track);
+                ui.p.icon(if active { g::DOWNLOAD } else { g::CHECK }, r, 11.0, ring_col);
+            });
+            f.gap(6.0);
+            let lbl = match &st.download {
+                Some((d, _)) if d.active => {
+                    let mb = d.bytes as f64 / 1_048_576.0;
+                    if mb >= 1.0 {
+                        format!("{mb:.1} MB")
+                    } else {
+                        format!("{} KB", (d.bytes / 1024).max(1))
+                    }
+                }
+                Some(_) => tr("Done").to_string(),
+                None => String::new(),
+            };
+            f.text(&lbl, 12.0, 600, c.text);
+            f.gap(12.0);
+            return;
+        }
+        Island::Call => {
+            f.gap(10.0);
+            let Some(call) = &st.call else {
+                f.gap(10.0);
+                return;
+            };
+            let green = smooth_core::color::rgb(0x4ade80);
+            let exe = call.exe.clone();
+            f.add(22.0, |ui, r| {
+                ui.picture(&IconRef::File(exe), r.center(20.0, 20.0));
+            });
+            f.gap(6.0);
+            let secs = call.started.elapsed().as_secs() as i64;
+            let timer = countdown(secs);
+            f.sized(&timer, "00:00", 12.0, 700, green);
+            f.gap(12.0);
+            return;
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {

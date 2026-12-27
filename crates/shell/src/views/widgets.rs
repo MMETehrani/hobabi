@@ -79,6 +79,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Downloads => (356.0, 146.0),
+            Island::Call => (328.0, (PAD * 2.0 + 28.0 + 132.0 + 28.0 + st.sound.devices.len().clamp(1, 4) as f32 * 40.0).min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -241,6 +243,94 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+        }
+        Island::Downloads => {
+            let Some((d, _)) = &st.download else {
+                ui.empty(a, g::DOWNLOAD, tr("Downloads"), "");
+                return;
+            };
+            let accent = if d.active { smooth_core::color::rgb(0x38bdf8) } else { smooth_core::color::rgb(0x4ade80) };
+            let card = a.cut_top(110.0);
+            ui.p.fill(card, 18.0, c.card);
+            let mut inner = card.inset(14.0, 12.0);
+            let ring_box = inner.cut_left(52.0);
+            ui.p.ring(ring_box.cx(), ring_box.cy(), 22.0, 3.8, if d.active { 0.72 } else { 1.0 }, accent, c.track);
+            ui.p.icon(if d.active { g::DOWNLOAD } else { g::CHECK }, ring_box, 18.0, accent);
+            inner.cut_left(12.0);
+            ui.text(&d.name, inner.cut_top(20.0), 13.5, 700, c.text);
+            let mb = d.bytes as f64 / 1_048_576.0;
+            let size_s = if mb >= 1.0 { format!("{mb:.1} MB") } else { format!("{} KB", (d.bytes / 1024).max(1)) };
+            let sub = format!("{} · {size_s}", if d.active { tr("Downloading") } else { tr("Download complete") });
+            ui.text(&sub, inner.cut_top(18.0), 11.5, 500, accent);
+            inner.cut_top(10.0);
+            let btns = inner.cut_top(30.0).columns(2, 8.0);
+            ui.button(btns[0], Some(g::FILE), tr("Open"), Kind::Primary, Act::Url(d.path.clone()));
+            ui.button(btns[1], Some(g::FOLDER), tr("Folder"), Kind::Normal, Act::Reveal(d.path.clone()));
+        }
+        Island::Call => {
+            title(ui, &mut a, tr("Call"), "");
+            let Some(call) = &st.call else {
+                ui.empty(a, g::PHONE, tr("Call"), "");
+                return;
+            };
+            let green = smooth_core::color::rgb(0x4ade80);
+            let red = smooth_core::color::rgb(0xef4444);
+            let card = a.cut_top(122.0);
+            ui.p.fill(card, 18.0, c.card);
+            let mut ci = card.inset(12.0, 12.0);
+            let mut top = ci.cut_top(42.0);
+            ui.picture(&IconRef::File(call.exe.clone()), top.cut_left(40.0).center(36.0, 36.0));
+            top.cut_left(10.0);
+            ui.text(&call.app, rect(top.x, top.y + 2.0, top.w, 18.0), 14.0, 700, c.text);
+            let secs = call.started.elapsed().as_secs() as i64;
+            ui.text(&smooth_core::date::countdown(secs), rect(top.x, top.y + 21.0, top.w, 16.0), 12.0, 600, green);
+            ci.cut_top(12.0);
+
+            // 4 action buttons: Mic / Sound / Open / Close
+            let sess = st.sound.sessions.iter().find(|s| !s.exe.is_empty() && s.exe.eq_ignore_ascii_case(&call.exe));
+            let app_muted = sess.is_some_and(|s| s.muted);
+            let btns = ci.cut_top(44.0).columns(4, 8.0);
+            let tile = |ui: &mut Ui, r: Rect, gl: char, lbl: &str, bg: smooth_core::color::Color, fg: smooth_core::color::Color, act: Act| {
+                ui.p.fill(r, 12.0, bg);
+                ui.p.icon(gl, rect(r.x, r.y + 4.0, r.w, 20.0), 15.0, fg);
+                ui.center(lbl, rect(r.x + 2.0, r.bottom() - 16.0, r.w - 4.0, 13.0), 10.0, 600, fg);
+                ui.spot(r, lbl, 12.0, act);
+            };
+            tile(ui, btns[0], g::MIC, tr("Mic"), c.raised, c.text, Act::Url("ms-settings:sound".into()));
+            tile(
+                ui,
+                btns[1],
+                if app_muted { g::MUTE } else { g::VOLUME[2] },
+                if app_muted { tr("Off") } else { tr("Sound") },
+                if app_muted { red } else { c.raised },
+                if app_muted { smooth_core::color::rgb(0xf8fafc) } else { c.text },
+                if let Some(s) = sess { Act::MuteApp(s.exe.clone(), !s.muted) } else { Act::Mute },
+            );
+            tile(ui, btns[2], g::WINDOW, tr("Open"), c.raised, c.text, Act::Url(call.exe.clone()));
+            tile(ui, btns[3], g::CLOSE, tr("Close"), red, smooth_core::color::rgb(0xf8fafc), Act::Close);
+
+            a.cut_top(12.0);
+            ui.text(tr("Listen on"), a.cut_top(20.0), 11.5, 600, c.dim);
+            a.cut_top(4.0);
+            for d in st.sound.devices.iter().take(4) {
+                if a.h < 36.0 {
+                    break;
+                }
+                let on = d.id == st.sound.device;
+                let r = a.cut_top(36.0);
+                ui.p.fill(r, 11.0, c.card);
+                let mut ri = r.inset(10.0, 0.0);
+                ui.p.icon(if d.headphones { g::HEADPHONES } else { g::SPEAKER }, ri.cut_left(22.0), 14.0, if on { c.accent } else { c.dim });
+                ri.cut_left(8.0);
+                if on {
+                    let chk = ri.cut_right(20.0).center(16.0, 16.0);
+                    ui.p.circle(chk.cx(), chk.cy(), 8.0, smooth_core::color::rgb(0x38bdf8));
+                    ui.p.icon(g::CHECK, chk, 10.0, smooth_core::color::rgb(0x111216));
+                }
+                ui.text(&d.name, ri, 12.5, if on { 600 } else { 400 }, c.text);
+                ui.spot(r, &d.name, 11.0, Act::Output(d.id.clone())).role = Role::Radio(on);
+                a.cut_top(4.0);
+            }
         }
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);

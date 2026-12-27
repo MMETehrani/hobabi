@@ -1,4 +1,4 @@
-//! 3-column local Markdown Notes panel (Obsidian / OneDrive / Google Drive compatible).
+//! 3-column local Markdown Notes panel with inline Obsidian-style multi-line editing.
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::color::rgb;
@@ -74,7 +74,7 @@ pub fn draw(ui: &mut Ui) {
         return;
     }
 
-    // Refract-style 3-Column Layout: Left Sidebar (154) | Middle Search + List (224) | Right Editor Card (rest)
+    // 3-Column Layout: Left Folders (154) | Middle Search + List (224) | Right Inline Editor (rest)
     let mut col_folders = a.cut_left(154.0);
     ui.stagger(col_folders, 0);
     a.cut_left(10.0);
@@ -84,7 +84,7 @@ pub fn draw(ui: &mut Ui) {
     let col_editor = a;
     ui.stagger(col_editor, 2);
 
-    // Column 1: < Notes header + Folders + Change folder at bottom
+    // Column 1: < Notes + Folders + Change folder
     let mut lh = col_folders.cut_top(34.0);
     ui.icon_button(lh.cut_left(30.0), g::LEFT, tr("Back"), Act::Open(What::Home));
     lh.cut_left(4.0);
@@ -133,7 +133,7 @@ pub fn draw(ui: &mut Ui) {
         col_folders.cut_top(3.0);
     }
 
-    // Column 2: Search bar + round yellow/accent (+) New Note button + Notes list
+    // Column 2: Search bar + round yellow (+) button + Notes list
     let mut top_mid = col_list.cut_top(34.0);
     let plus_btn = top_mid.cut_right(34.0).center(32.0, 32.0);
     ui.p.circle(plus_btn.cx(), plus_btn.cy(), 16.0, rgb(0xfacc15));
@@ -174,7 +174,7 @@ pub fn draw(ui: &mut Ui) {
         }
     }
 
-    // Column 3: Elevated Note card with title, interactive Markdown checklists, quick-add box & bottom toolbar
+    // Column 3: Full Inline Editable Markdown Canvas (click ANY line to edit directly, Enter for new line, Up/Down to move!)
     ui.p.fill(col_editor, 18.0, c.card);
     let mut ei = col_editor.inset(16.0, 14.0);
     let active_note = st.note_selected.as_deref().and_then(|p| st.md_notes.iter().find(|n| n.path == p)).or_else(|| st.md_notes.first());
@@ -183,11 +183,7 @@ pub fn draw(ui: &mut Ui) {
         return;
     };
 
-    // Title
-    ui.text(&strip_md_inline(&note.title), ei.cut_top(26.0), 16.5, 700, c.text);
-    ei.cut_top(10.0);
-
-    // Bottom action bar: [Checklist] [Copy] [Open] [Delete]
+    // Bottom toolbar: [Checklist] [Copy] [Open] [Delete]
     let mut foot = ei.cut_bottom(32.0);
     ei.cut_bottom(8.0);
     let chk_w = ui.p.measure(tr("Checklist"), 11.5, 600) + 34.0;
@@ -198,19 +194,29 @@ pub fn draw(ui: &mut Ui) {
     foot.cut_right(4.0);
     ui.icon_button(foot.cut_right(30.0), g::COPY, tr("Copy"), Act::Copy(note.body.clone())).tip = Some(tr("Copy").into());
 
-    // Quick append input
-    let add_box = ei.cut_bottom(32.0);
-    ei.cut_bottom(10.0);
-    ui.field(add_box, Field::NoteAppend, tr("Add a line and press Enter"), Some(g::ADD), 12.0);
+    let lines: Vec<&str> = if note.body.is_empty() { vec![""] } else { note.body.lines().collect() };
+    let editing = if st.field == Some(Field::NoteAppend) { st.note_edit_line } else { None };
+    let is_blank_note = lines.len() <= 1 && lines.first().is_none_or(|s| s.trim().is_empty());
 
-    // Rendered Markdown lines with interactive checkboxes!
-    for (line_idx, raw) in note.body.lines().enumerate() {
-        if ei.h < 20.0 {
+    for (line_idx, raw) in lines.iter().enumerate() {
+        if ei.h < 22.0 {
             break;
         }
+        if editing == Some(line_idx) {
+            let h = if line_idx == 0 { 34.0 } else { 28.0 };
+            let sz = if line_idx == 0 { 16.5 } else { 13.0 };
+            let ph = if line_idx == 0 { tr("Write something down") } else { "" };
+            ui.field(ei.cut_top(h), Field::NoteAppend, ph, None, sz);
+            ei.cut_top(4.0);
+            continue;
+        }
         let line = raw.trim();
-        if line.is_empty() || line == "---" {
-            ei.cut_top(6.0);
+        if line.is_empty() {
+            let r = ei.cut_top(18.0);
+            if line_idx == 0 {
+                ui.text(tr("Write something down"), r, 16.5, 600, c.faint);
+            }
+            ui.spot(r, tr("Edit"), 6.0, Act::NotesEditLine(note.path.clone(), line_idx));
             continue;
         }
         if let Some(rest) = line.strip_prefix("- [x] ").or_else(|| line.strip_prefix("- [X] ")) {
@@ -218,32 +224,65 @@ pub fn draw(ui: &mut Ui) {
             let chk = row.cut_left(22.0).center(16.0, 16.0);
             ui.p.circle(chk.cx(), chk.cy(), 8.0, rgb(0x4ade80));
             ui.p.icon(g::CHECK, chk, 10.0, rgb(0x111216));
+            ui.spot(chk.inset(-2.0, -2.0), tr("Undo"), 8.0, Act::NotesToggleCheck(note.path.clone(), line_idx));
             row.cut_left(6.0);
             ui.text(&strip_md_inline(rest), row, 12.5, 400, c.dim);
-            ui.spot(rect(chk.x - 2.0, row.y, row.right() - chk.x + 2.0, row.h), rest, 8.0, Act::NotesToggleCheck(note.path.clone(), line_idx));
+            ui.spot(row, rest, 6.0, Act::NotesEditLine(note.path.clone(), line_idx));
             ei.cut_top(2.0);
         } else if let Some(rest) = line.strip_prefix("- [ ] ") {
             let mut row = ei.cut_top(26.0);
             let chk = row.cut_left(22.0).center(16.0, 16.0);
             ui.p.ring(chk.cx(), chk.cy(), 7.0, 1.5, 1.0, c.dim, c.dim);
+            ui.spot(chk.inset(-2.0, -2.0), tr("Mark done"), 8.0, Act::NotesToggleCheck(note.path.clone(), line_idx));
             row.cut_left(6.0);
             ui.text(&strip_md_inline(rest), row, 12.5, 500, c.text);
-            ui.spot(rect(chk.x - 2.0, row.y, row.right() - chk.x + 2.0, row.h), rest, 8.0, Act::NotesToggleCheck(note.path.clone(), line_idx));
+            ui.spot(row, rest, 6.0, Act::NotesEditLine(note.path.clone(), line_idx));
             ei.cut_top(2.0);
-        } else if let Some(h) = line.strip_prefix("# ") {
-            let used = ui.para(&strip_md_inline(h), ei, 14.5, c.text);
-            ei.cut_top(used.min(ei.h) + 6.0);
+        } else if line_idx == 0 || line.starts_with("# ") {
+            let clean = strip_md_inline(line.trim_start_matches('#').trim());
+            let r = ei.cut_top(28.0);
+            ui.text(&clean, r, 16.5, 700, c.text);
+            ui.spot(r, &clean, 6.0, Act::NotesEditLine(note.path.clone(), line_idx));
+            ei.cut_top(4.0);
         } else if let Some(h) = line.strip_prefix("## ").or_else(|| line.strip_prefix("### ")) {
-            let used = ui.para(&strip_md_inline(h), ei, 13.0, c.accent);
-            ei.cut_top(used.min(ei.h) + 4.0);
+            let clean = strip_md_inline(h);
+            let r = ei.cut_top(24.0);
+            ui.text(&clean, r, 13.5, 600, c.accent);
+            ui.spot(r, &clean, 6.0, Act::NotesEditLine(note.path.clone(), line_idx));
+            ei.cut_top(2.0);
         } else if let Some(b) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+            let clean = strip_md_inline(b);
             let row = ei.cut_top(22.0);
             ui.p.circle(row.x + 5.0, row.cy(), 2.5, c.accent);
-            ui.text(&strip_md_inline(b), rect(row.x + 14.0, row.y, (row.w - 14.0).max(20.0), row.h), 12.5, 400, c.text);
+            ui.text(&clean, rect(row.x + 14.0, row.y, (row.w - 14.0).max(20.0), row.h), 12.5, 400, c.text);
+            ui.spot(row, &clean, 6.0, Act::NotesEditLine(note.path.clone(), line_idx));
             ei.cut_top(2.0);
         } else {
-            let used = ui.para(&strip_md_inline(line), ei, 12.5, c.dim);
-            ei.cut_top(used.min(ei.h) + 4.0);
+            let clean = strip_md_inline(line);
+            let h = ui.p.shared().measure(&clean, 12.5, 400, Some(ei.w)).1.clamp(20.0, ei.h);
+            let r = ei.cut_top(h + 2.0);
+            ui.para(&clean, r, 12.5, c.text.alpha(0.88));
+            ui.spot(r, &clean, 6.0, Act::NotesEditLine(note.path.clone(), line_idx));
+            ei.cut_top(3.0);
         }
+    }
+
+    // Markdown syntax hints on an empty note (matching Refract!)
+    if is_blank_note && ei.h > 90.0 {
+        ei.cut_top(12.0);
+        for (sym, desc) in [("[]", tr("a box to check")), ("-", tr("a list")), ("#", tr("a title"))] {
+            let mut r = ei.cut_top(26.0);
+            let pill = r.cut_left(26.0).center(24.0, 20.0);
+            ui.p.fill(pill, 6.0, c.raised);
+            ui.center(sym, pill, 10.5, 600, c.dim);
+            r.cut_left(8.0);
+            ui.text(desc, r, 12.0, 400, c.faint);
+            ei.cut_top(4.0);
+        }
+    }
+
+    // Clicking any empty space below the last line starts typing a new line right there!
+    if ei.h > 16.0 {
+        ui.spot(ei, tr("Write something down"), 8.0, Act::NotesEditLine(note.path.clone(), usize::MAX)).glow = None;
     }
 }

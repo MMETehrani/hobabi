@@ -712,7 +712,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::NotesOpen(path) => {
-                self.st.note_selected = Some(path);
+                self.st.note_selected = Some(path.clone());
+                self.st.note_edit_line = None;
                 if self.panel() != Some(&What::Notes) {
                     self.open(What::Notes, Some(at.monitor), None);
                 }
@@ -722,11 +723,15 @@ impl App {
                 let dir = self.st.cfg.home.notes_dir.clone();
                 let folder = self.st.note_folder.clone();
                 if !dir.is_empty() {
-                    if let Ok(note) = smooth_platform::notes::create_note(&dir, &folder) {
-                        self.st.note_selected = Some(note.path.clone());
+                    if let Ok(mut note) = smooth_platform::notes::create_note(&dir, &folder) {
+                        note.body.clear();
+                        note.title = tr("Untitled").to_string();
+                        note.snippet.clear();
+                        let _ = smooth_platform::notes::save_note(&note.path, "");
+                        let path = note.path.clone();
+                        self.st.note_selected = Some(path.clone());
                         self.st.md_notes.insert(0, note);
-                        self.set_field(Some(Field::NoteAppend));
-                        self.dirty |= topic::VIEW;
+                        self.focus_note_line(&path, 0);
                     }
                 }
             }
@@ -758,15 +763,17 @@ impl App {
             }
             Act::NotesAddChecklist(path) => {
                 if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
-                    if !note.body.ends_with('\n') && !note.body.is_empty() {
-                        note.body.push('\n');
-                    }
+                    let mut lines: Vec<String> = note.body.lines().map(|s| s.to_string()).collect();
+                    let idx = self.st.note_edit_line.map_or(lines.len(), |i| (i + 1).min(lines.len()));
                     let item = "- [ ] ";
-                    note.body.push_str(item);
+                    lines.insert(idx, item.to_string());
+                    note.body = lines.join("\n") + "\n";
                     let _ = smooth_platform::notes::save_note(&path, &note.body);
-                    self.set_field(Some(Field::NoteAppend));
-                    self.dirty |= topic::VIEW;
+                    self.focus_note_line(&path, idx);
                 }
+            }
+            Act::NotesEditLine(path, idx) => {
+                self.focus_note_line(&path, idx);
             }
         }
     }
@@ -1023,24 +1030,38 @@ impl App {
             }
             Field::GoogleClientId | Field::GoogleClientSecret | Field::NoteSearch => self.set_field(None),
             Field::NoteAppend => {
-                if !text.is_empty() {
-                    let target_path = self.st.note_selected.clone().or_else(|| self.st.md_notes.first().map(|n| n.path.clone()));
-                    if let Some(path) = target_path {
-                        if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
-                            if !note.body.ends_with('\n') && !note.body.is_empty() {
-                                note.body.push('\n');
-                            }
-                            note.body.push_str(&text);
-                            note.body.push('\n');
-                            let stem = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
-                            let (title, snippet) = smooth_platform::notes::parse_meta(&note.body, stem);
-                            note.title = title;
-                            note.snippet = snippet;
-                            let _ = smooth_platform::notes::save_note(&path, &note.body);
+                let target_path = self.st.note_selected.clone().or_else(|| self.st.md_notes.first().map(|n| n.path.clone()));
+                if let Some(path) = target_path {
+                    let cur_line = self.st.note_edit_line.unwrap_or(0);
+                    let cur_text = self.st.draft(Field::NoteAppend).to_string();
+                    let next_prefix = if cur_text.trim_start().starts_with("- [ ] ") || cur_text.trim_start().starts_with("- [x] ") {
+                        if cur_text.trim() == "- [ ]" || cur_text.trim() == "- [x]" {
+                            ""
+                        } else {
+                            let p = "- [ ] ";
+                            p
                         }
+                    } else if cur_text.trim_start().starts_with("- ") && cur_text.trim() != "-" {
+                        "- "
+                    } else {
+                        ""
+                    };
+                    if let Some(note) = self.st.md_notes.iter_mut().find(|n| n.path == path) {
+                        let mut lines: Vec<String> = if note.body.is_empty() { vec![String::new()] } else { note.body.lines().map(|s| s.to_string()).collect() };
+                        while lines.len() <= cur_line {
+                            lines.push(String::new());
+                        }
+                        lines[cur_line] = cur_text;
+                        let next_idx = cur_line + 1;
+                        lines.insert(next_idx, next_prefix.to_string());
+                        note.body = lines.join("\n") + "\n";
+                        let stem = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
+                        let (title, snippet) = smooth_platform::notes::parse_meta(&note.body, stem);
+                        note.title = title;
+                        note.snippet = snippet;
+                        let _ = smooth_platform::notes::save_note(&path, &note.body);
+                        self.focus_note_line(&path, next_idx);
                     }
-                    clear(self);
-                    self.dirty |= topic::VIEW;
                 }
             }
         }

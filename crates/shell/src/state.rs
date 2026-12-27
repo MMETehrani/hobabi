@@ -332,6 +332,8 @@ pub enum Act {
     NotesToggleCheck(String, usize),
     /// Append a new `- [ ] ` checklist item to the note at `String`.
     NotesAddChecklist(String),
+    /// Focus inline Markdown editing on a specific line (`usize::MAX` appends a new line).
+    NotesEditLine(String, usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -460,6 +462,14 @@ pub struct AgendaItem {
     pub own: Option<usize>,
 }
 
+/// An active voice call (Discord, Teams, Zoom, Meet, etc.) detected via Windows microphone privacy state.
+#[derive(Clone, Debug)]
+pub struct ActiveCall {
+    pub app: String,
+    pub exe: String,
+    pub started: Instant,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -558,6 +568,11 @@ pub struct State {
     pub md_notes: Vec<os::notes::NoteFile>,
     pub note_folder: String,
     pub note_selected: Option<String>,
+    pub note_edit_line: Option<usize>,
+    /// Dynamic on-demand Downloads bar pill state (auto-clears after finishing).
+    pub download: Option<(os::downloads::Download, Instant)>,
+    /// Dynamic on-demand Discord / Voice Call bar pill state.
+    pub call: Option<ActiveCall>,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -747,6 +762,9 @@ impl State {
             md_notes: vec![],
             note_folder: String::new(),
             note_selected: None,
+            note_edit_line: None,
+            download: None,
+            call: None,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

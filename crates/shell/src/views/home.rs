@@ -1231,7 +1231,7 @@ fn draw_dashboard(ui: &mut Ui) {
     let mut head = a.cut_top(48.0);
     ui.stagger(head, 0);
     a.cut_top(12.0);
-    let bell_act = if st.cfg.bar.order.contains(&Island::Notifications) { Act::Open(What::Widget(Island::Notifications)) } else { Act::HomeMode(HomeMode::Classic) };
+    let bell_act = Act::Open(What::Widget(Island::Notifications));
     for (gl, lbl, act) in [(g::BELL, tr("Notifications"), bell_act), (g::BRUSH, tr("Look"), Act::Open(What::Quick(Quick::Look))), (g::APPS, tr("Tools"), Act::HomeMode(HomeMode::Tools))] {
         let b = head.cut_right(34.0).center(32.0, 32.0);
         ui.p.circle(b.cx(), b.cy(), 16.0, tk.card);
@@ -1400,7 +1400,7 @@ fn draw_dashboard(ui: &mut Ui) {
         }
         ui.p.fill(add_r, 10.0, c.raised);
         ui.center(&format!("+ {}", tr("Add")), add_r, 11.5, 600, c.dim);
-        ui.spot(add_r, tr("Reminders"), 10.0, Act::HomeMode(HomeMode::Reminders));
+        ui.spot(add_r, tr("To do"), 10.0, Act::HomeMode(HomeMode::Reminders));
     }
 
     // Lower Bento: Memory % + Disk Free rings
@@ -1633,7 +1633,7 @@ fn draw_full_music(ui: &mut Ui) {
     let _ = c;
 }
 
-/// Airy Tools Hub (matching Refract's tall bento Tools layout).
+/// Practical Hobabi Tools Hub tailored to Hobabi's actual power features.
 fn draw_tools(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -1644,38 +1644,47 @@ fn draw_tools(ui: &mut Ui) {
     head.cut_left(6.0);
     ui.text(tr("Tools"), head, 17.0, 700, c.text);
 
-    // Focus banner (92px tall, airy)
-    let focus_card = a.cut_top(92.0);
+    // Focus hero banner (98px) with quick 5m / 15m / 25m pills
+    let focus_card = a.cut_top(98.0);
     ui.stagger(focus_card, 1);
     ui.p.fill(focus_card, 20.0, c.card);
     let mut fi = focus_card.inset(16.0, 12.0);
-    let ring = fi.cut_right(62.0);
+    let ring = fi.cut_right(64.0);
     let orange = rgb(0xf59e0b);
     let running = st.timer.as_ref().is_some_and(|t| t.paused.is_none());
     let left_s = st.timer.as_ref().map(|t| t.left().as_secs() as i64).unwrap_or(st.cfg.home.focus_minutes * 60);
     ui.p.ring(ring.cx(), ring.cy(), 26.0, 5.0, if running { 0.65 } else { 0.78 }, orange, c.track);
-    ui.text(tr("Focus"), fi.cut_top(16.0), 12.0, 500, c.dim);
+    ui.p.icon(if running { g::PAUSE } else { g::PLAY }, ring, 14.0, c.text);
+    ui.spot(ring, tr("Focus"), 28.0, if st.timer.is_some() { Act::TimerPause } else { Act::Focus });
+    let mut top_f = fi.cut_top(18.0);
+    ui.text(tr("Focus"), top_f.cut_left(64.0), 12.0, 500, c.dim);
+    for (mins, lbl) in [(5, "5m"), (15, "15m"), (25, "25m")] {
+        let pr = top_f.cut_left(34.0).center(30.0, 18.0);
+        ui.p.fill(pr, 9.0, c.raised);
+        ui.center(lbl, pr, 10.0, 600, c.dim);
+        ui.spot(pr, lbl, 9.0, Act::Timer(mins * 60));
+    }
     fi.cut_top(4.0);
     let time_s = countdown(left_s);
-    let tw = ui.p.measure(&time_s, 32.0, 700) + 10.0;
+    let tw = ui.p.measure(&time_s, 30.0, 700) + 10.0;
     let mut tr_row = fi.cut_top(38.0);
-    ui.text(&time_s, tr_row.cut_left(tw), 32.0, 700, c.text);
-    ui.text(if running { tr("Running") } else { tr("Ready") }, rect(tr_row.x, tr_row.y + 14.0, tr_row.w, 18.0), 12.5, 400, c.dim);
-    ui.spot(focus_card, tr("Focus"), 20.0, if st.timer.is_some() { Act::TimerPause } else { Act::Focus });
+    ui.text(&time_s, tr_row.cut_left(tw), 30.0, 700, c.text);
+    ui.text(if running { tr("Running") } else { tr("Ready") }, rect(tr_row.x, tr_row.y + 12.0, tr_row.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(10.0);
 
-    // 3 square quick cards: Clock, Calendar, Reminders
-    let row = a.cut_top(92.0).columns(3, 10.0);
+    // 3 square quick cards: Calendar, To do, Notes
+    let row = a.cut_top(90.0).columns(3, 10.0);
     for (i, r) in row.iter().enumerate() {
         ui.stagger(*r, 2 + i as u8);
     }
     a.cut_top(10.0);
     let (active_todos, _) = collect_todos(st);
-    let rem_sub = if active_todos.is_empty() { tr("All clear").to_string() } else { active_todos.len().to_string() };
+    let todo_sub = if active_todos.is_empty() { tr("All clear").to_string() } else { active_todos.len().to_string() };
+    let notes_sub = if st.cfg.home.notes_dir.is_empty() { tr("Folder").to_string() } else { st.md_notes.len().to_string() };
     for (r, gl, title, sub, col, act) in [
-        (row[0], g::CLOCK, tr("Clock"), st.clock(minutes(st.now)), rgb(0xf59e0b), Act::HomeMode(HomeMode::Dashboard)),
-        (row[1], g::CALENDAR, tr("Calendar"), format!("{}", st.agenda(st.today()).len()), rgb(0xef4444), Act::HomeMode(HomeMode::Calendar)),
-        (row[2], g::BELL, tr("Reminders"), rem_sub, rgb(0x38bdf8), Act::HomeMode(HomeMode::Reminders)),
+        (row[0], g::CALENDAR, tr("Calendar"), format!("{}", st.agenda(st.today()).len()), rgb(0xef4444), Act::HomeMode(HomeMode::Calendar)),
+        (row[1], g::TODO, tr("To do"), todo_sub, rgb(0x4ade80), Act::HomeMode(HomeMode::Reminders)),
+        (row[2], g::EDIT, tr("Notes"), notes_sub, rgb(0xfacc15), Act::Open(What::Notes)),
     ] {
         ui.p.fill(r, 18.0, c.card);
         ui.p.icon(gl, rect(r.x + 12.0, r.y + 12.0, 22.0, 22.0), 18.0, col);
@@ -1684,37 +1693,47 @@ fn draw_tools(ui: &mut Ui) {
         ui.spot(r, title, 18.0, act);
     }
 
-    // 2 tall airy cards: Notes & Look Studio
-    let row2 = a.cut_top(128.0).columns(2, 10.0);
+    // 2 tall cards: Clipboard & Look Studio
+    let row2 = a.cut_top(112.0).columns(2, 10.0);
     ui.stagger(row2[0], 5);
     ui.stagger(row2[1], 6);
-    a.cut_top(12.0);
-    let notes_sub = if st.cfg.home.notes_dir.is_empty() { tr("Write something down").to_string() } else { format!("{} {}", st.md_notes.len(), tr("Notes")) };
-    for (r, title, sub, act) in [(row2[0], tr("Notes"), notes_sub.as_str(), Act::Open(What::Notes)), (row2[1], tr("Look"), st.cfg.look.panel_style.name(), Act::Open(What::Quick(Quick::Look)))] {
+    a.cut_top(10.0);
+    let clip_sub = format!("{} · Win+V", st.stash.items.len());
+    for (r, gl, title, sub, col, act) in [
+        (row2[0], g::STASH, tr("Clipboard"), clip_sub.as_str(), rgb(0x38bdf8), Act::Open(What::Clips)),
+        (row2[1], g::BRUSH, tr("Look"), st.cfg.look.panel_style.name(), rgb(0xa78bfa), Act::Open(What::Quick(Quick::Look))),
+    ] {
         ui.p.fill(r, 18.0, c.card);
-        ui.text(title, rect(r.x + 14.0, r.y + 14.0, r.w - 28.0, 18.0), 14.5, 700, c.text);
-        ui.text(sub, rect(r.x + 14.0, r.y + 36.0, r.w - 28.0, 16.0), 12.0, 400, c.dim);
+        ui.p.icon(gl, rect(r.x + 14.0, r.y + 14.0, 22.0, 22.0), 18.0, col);
+        ui.text(title, rect(r.x + 14.0, r.bottom() - 40.0, r.w - 28.0, 18.0), 14.0, 700, c.text);
+        ui.text(sub, rect(r.x + 14.0, r.bottom() - 22.0, r.w - 28.0, 16.0), 11.5, 400, c.dim);
         ui.spot(r, title, 18.0, act);
     }
 
-    // Clean inline utility rows (Clipboard / Calculator / Task Manager)
-    for (idx, (lbl, hint, act)) in
-        [(tr("Clipboard"), tr("Win+V"), Act::Open(What::Clips)), (tr("Calculator"), "5 × 6, Enter", Act::Open(What::Start)), (tr("Task Manager"), "CPU · Memory", Act::Url("taskmgr.exe".into()))]
-            .into_iter()
-            .enumerate()
+    // Practical Hobabi quick-action rows: Colour picker / Screenshot / Task Manager
+    for (idx, (gl, lbl, hint, act)) in [
+        (g::PICKER, tr("Colour picker"), "HEX", Act::ColorPicker),
+        (g::PICTURE, tr("Screenshot"), "Win+Shift+S", Act::Url("ms-screenclip:".into())),
+        (g::CPU, tr("Task Manager"), "CPU · Memory", Act::Url("taskmgr.exe".into())),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let mut r = a.cut_top(34.0);
         ui.stagger(r, 7 + idx as u8);
-        let hw = ui.p.measure(hint, 12.0, 400) + 12.0;
-        ui.text(hint, r.cut_right(hw), 12.0, 400, c.dim);
-        ui.text(lbl, r, 13.5, 600, c.text);
-        ui.spot(rect(r.x, r.y, r.w + hw, r.h), lbl, 10.0, act);
+        let hw = ui.p.measure(hint, 11.5, 400) + 12.0;
+        let full_w = r.w;
+        ui.p.icon(gl, r.cut_left(22.0), 14.0, c.dim);
+        r.cut_left(8.0);
+        ui.text(hint, r.cut_right(hw), 11.5, 400, c.dim);
+        ui.text(lbl, r, 13.0, 600, c.text);
+        ui.spot(rect(r.x - 30.0, r.y, full_w, r.h), lbl, 10.0, act);
         a.cut_top(2.0);
     }
-    a.cut_top(4.0);
+    a.cut_top(6.0);
 
     // Bottom Settings pill
-    let set_r = a.cut_top(48.0);
+    let set_r = a.cut_top(46.0);
     ui.stagger(set_r, 10);
     ui.p.fill(set_r, 16.0, c.card);
     let mut si = set_r.inset(14.0, 0.0);
@@ -1857,10 +1876,23 @@ fn draw_calendar_2col(ui: &mut Ui) {
         }
     }
 
-    // --- RIGHT COLUMN: Selected day header + "free after ..." + Events + To do ---
+    // --- RIGHT COLUMN: Selected day header + Timeline toggle + "free after ..." + Events/Timeline + To do ---
     let mut rh = right.cut_top(44.0);
-    let classic_btn = rh.cut_right(28.0).center(26.0, 26.0);
-    ui.icon_button(classic_btn, g::APPS, tr("Timeline"), Act::HomeMode(HomeMode::Classic)).tip = Some(tr("Timeline").into());
+    let tl_on = st.cfg.home.timeline;
+    let tl_btn = rh.cut_right(28.0).center(26.0, 26.0);
+    if tl_on {
+        ui.p.fill(tl_btn, 8.0, c.accent.alpha(0.24));
+    }
+    ui.p.icon(g::CLOCK, tl_btn, 14.0, if tl_on { c.accent } else { c.dim });
+    ui.spot(tl_btn, tr("Timeline"), 8.0, Act::Set(Rc::new(|cfg| cfg.home.timeline ^= true))).tip = Some(tr("Timeline").into());
+    if sel != today {
+        rh.cut_right(4.0);
+        let tw = ui.p.measure(tr("Today"), 11.0, 600) + 14.0;
+        let tb = rh.cut_right(tw).center(tw, 24.0);
+        ui.p.fill(tb, 8.0, c.raised);
+        ui.center(tr("Today"), tb, 11.0, 600, c.text);
+        ui.spot(tb, tr("Today"), 8.0, Act::Day(today));
+    }
     let day_title = if jalali { jalali_long_date(sel) } else { capital(&long_date(sel)) };
     ui.text(&day_title, rect(rh.x, rh.y, rh.w, 22.0), 15.0, 700, c.text);
 
@@ -1889,11 +1921,44 @@ fn draw_calendar_2col(ui: &mut Ui) {
     let mut ei = right.inset(12.0, 10.0);
     if day_events.is_empty() {
         ui.empty(ei, g::CALENDAR, tr("Nothing scheduled"), tr("Dentist 16:00"));
+    } else if st.cfg.home.timeline {
+        // Inline Visual Timeline inside the 2-column Calendar!
+        let timed: Vec<&AgendaItem> = day_events.iter().filter(|e| !e.all_day).collect();
+        let start_hr = timed.iter().map(|e| (minutes(e.start) / 60).clamp(0, 22)).min().unwrap_or(8).saturating_sub(1).max(0);
+        let end_hr = timed.iter().map(|e| ((minutes(e.end.max(e.start + 1800)) + 59) / 60).clamp(1, 24)).max().unwrap_or(18).min(24);
+        let span_hrs = (end_hr - start_hr).max(6) as f32;
+        let px_per_min = ei.h / (span_hrs * 60.0);
+        let axis_w = 40.0;
+        let lane = rect(ei.x + axis_w, ei.y, (ei.w - axis_w).max(60.0), ei.h);
+        let step = if span_hrs > 10.0 { 2 } else { 1 };
+        let mut h = start_hr;
+        while h <= end_hr {
+            let y = lane.y + ((h - start_hr) * 60) as f32 * px_per_min;
+            if y <= lane.bottom() - 8.0 {
+                ui.text(&format!("{h:02}:00"), rect(ei.x, y - 6.0, axis_w - 4.0, 14.0), 9.5, 500, c.faint);
+                ui.p.fill(rect(lane.x, y, lane.w, 1.0), 0.0, c.track.alpha(0.6));
+            }
+            h += step;
+        }
+        for ev in timed {
+            let s_min = (minutes(ev.start) - start_hr * 60).max(0) as f32;
+            let e_min = ((minutes(ev.end.max(ev.start + 1800)) - start_hr * 60) as f32).max(s_min + 25.0);
+            let y = lane.y + s_min * px_per_min;
+            let bh = ((e_min - s_min) * px_per_min).max(24.0).min((lane.bottom() - y).max(20.0));
+            let col = ev.color.unwrap_or(c.accent);
+            let card = rect(lane.x + 2.0, y, lane.w - 4.0, bh - 2.0);
+            ui.p.fill(card, 8.0, col.alpha(0.24));
+            ui.p.fill(rect(card.x, card.y + 3.0, 3.0, (card.h - 6.0).max(6.0)), 1.5, col);
+            ui.text(&ev.title, rect(card.x + 8.0, card.y + 2.0, card.w - 12.0, 16.0), 11.5, 600, c.text);
+            let act = if !ev.link.is_empty() { Act::Url(ev.link.clone()) } else { Act::EventSelect(Some((ev.start, ev.title.clone()))) };
+            ui.spot(card, &ev.title, 8.0, act);
+        }
     } else {
         for ev in &day_events {
             if ei.h < 42.0 {
                 break;
             }
+            let selected = is_selected_event(st, ev);
             let mut r = ei.cut_top(44.0);
             let col = ev.color.unwrap_or(c.accent);
             let dot_r = r.cut_left(20.0);
@@ -1908,8 +1973,22 @@ fn draw_calendar_2col(ui: &mut Ui) {
                 ui.text(&ev.title, rect(r.x, r.y + 4.0, r.w, 18.0), 13.0, 600, c.text);
                 ui.text(&ev.place, rect(r.x, r.y + 22.0, r.w, 15.0), 11.0, 400, c.dim);
             }
-            let act = if !ev.link.is_empty() { Act::Url(ev.link.clone()) } else { Act::HomeMode(HomeMode::Classic) };
-            ui.spot(rect(dot_r.x, r.y, r.right() - dot_r.x + tw, r.h), &ev.title, 10.0, act);
+            let toggle_act = if selected { Act::EventSelect(None) } else { Act::EventSelect(Some((ev.start, ev.title.clone()))) };
+            ui.spot(rect(dot_r.x, r.y, r.right() - dot_r.x + tw, r.h), &ev.title, 10.0, toggle_act);
+            if selected && ei.h >= 34.0 {
+                let mut det = ei.cut_top(32.0);
+                if !ev.link.is_empty() {
+                    let lw = ui.p.measure(tr("Open"), 11.0, 600) + 22.0;
+                    ui.button(det.cut_left(lw), Some(g::GLOBE), tr("Open"), Kind::Primary, Act::Url(ev.link.clone()));
+                    det.cut_left(6.0);
+                }
+                if let Some(oi) = ev.own {
+                    ui.icon_button(det.cut_right(28.0), g::DELETE, tr("Delete"), Act::EventDelete(oi));
+                }
+                if !ev.description.is_empty() {
+                    ui.text(&ev.description.replace('\n', " "), det, 11.0, 400, c.dim);
+                }
+            }
             ei.cut_top(4.0);
         }
     }
@@ -1920,7 +1999,7 @@ fn draw_calendar_2col(ui: &mut Ui) {
         let mut ti = tb.inset(12.0, 8.0);
         let mut th = ti.cut_top(20.0);
         ui.text(tr("To do"), th.cut_left(120.0), 11.5, 600, c.dim);
-        ui.spot(th, tr("Reminders"), 8.0, Act::HomeMode(HomeMode::Reminders));
+        ui.spot(th, tr("To do"), 8.0, Act::HomeMode(HomeMode::Reminders));
         ti.cut_top(4.0);
         for row in active_todos.into_iter().take(3) {
             let mut rr = ti.cut_top(28.0);
@@ -1934,7 +2013,7 @@ fn draw_calendar_2col(ui: &mut Ui) {
     }
 }
 
-/// Compact natural-language Reminders panel (synced with local To-dos & Google Tasks).
+/// Unified To do panel (synced with local To-dos & Google Tasks lists).
 fn draw_reminders(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -1944,10 +2023,39 @@ fn draw_reminders(ui: &mut Ui) {
     ui.icon_button(head.cut_left(30.0), g::LEFT, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
     head.cut_left(4.0);
     ui.icon_button(head.cut_right(30.0), g::CALENDAR, tr("Calendar"), Act::HomeMode(HomeMode::Calendar)).tip = Some(tr("Calendar").into());
-    ui.text(tr("Reminders"), head, 16.5, 700, c.text);
+    if st.google_connected {
+        head.cut_right(4.0);
+        ui.icon_button(head.cut_right(30.0), g::REFRESH, tr("Sync"), Act::GoogleSync).tip = Some(tr("Sync").into());
+    }
+    ui.text(tr("To do"), head, 16.5, 700, c.text);
     a.cut_top(10.0);
 
-    // Natural-language "+ Add reminder" input with "To do" pill badge
+    // Google Tasks list filter chips when connected
+    if !st.google_lists.is_empty() {
+        let mut bar = a.cut_top(28.0);
+        let all_on = st.google_list.is_none();
+        let aw = ui.p.measure(tr("All"), 11.0, 600) + 18.0;
+        let ar = bar.cut_left(aw).center(aw, 24.0);
+        ui.p.fill(ar, 12.0, if all_on { c.accent.alpha(0.24) } else { c.card });
+        ui.center(tr("All"), ar, 11.0, 600, if all_on { c.accent } else { c.dim });
+        ui.spot(ar, tr("All"), 12.0, Act::GoogleList(None));
+        bar.cut_left(5.0);
+        for gl in &st.google_lists {
+            let w = (ui.p.measure(&gl.title, 11.0, 600) + 18.0).min(110.0);
+            if bar.w < w {
+                break;
+            }
+            let on = st.google_list.as_deref() == Some(gl.id.as_str());
+            let lr = bar.cut_left(w).center(w, 24.0);
+            ui.p.fill(lr, 12.0, if on { c.accent.alpha(0.24) } else { c.card });
+            ui.center(&gl.title, lr, 11.0, 600, if on { c.accent } else { c.dim });
+            ui.spot(lr, &gl.title, 12.0, Act::GoogleList(Some(gl.id.clone())));
+            bar.cut_left(5.0);
+        }
+        a.cut_top(8.0);
+    }
+
+    // Natural-language "+ Add" input with "To do" pill badge
     let input_card = a.cut_top(40.0);
     ui.stagger(input_card, 1);
     ui.p.fill(input_card, 13.0, c.card);
@@ -1958,7 +2066,7 @@ fn draw_reminders(ui: &mut Ui) {
     ui.center(tr("To do"), badge, 11.0, 600, c.accent);
     ui.spot(badge, tr("Add"), 9.0, Act::Submit(Field::Todo));
     ii.cut_right(4.0);
-    ui.field(ii, Field::Todo, tr("Add a reminder"), Some(g::ADD), 12.5);
+    ui.field(ii, Field::Todo, tr("Add a to-do"), Some(g::ADD), 12.5);
     a.cut_top(12.0);
 
     let (active, completed) = collect_todos(st);
