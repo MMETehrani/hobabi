@@ -464,6 +464,8 @@ impl App {
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
             }
+            Act::MicDevice(id) => drop(self.to.audio.send(audio::Cmd::MicDevice(id))),
+            Act::ToggleMicMute => drop(self.to.audio.send(audio::Cmd::ToggleMicMute)),
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));

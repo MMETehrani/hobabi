@@ -1105,20 +1105,32 @@ impl App {
                 // Detect active Discord / voice call automatically from Windows microphone privacy state.
                 let mut close_call = false;
                 if let Some(exe) = v.microphone.first().cloned() {
-                    let app_name = std::path::Path::new(&exe)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .map(|s| {
-                            let mut chars = s.chars();
-                            match chars.next() {
-                                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                                None => s.to_string(),
-                            }
-                        })
-                        .unwrap_or_else(|| tr("Call").to_string());
+                    let stem = std::path::Path::new(&exe).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                    let low = stem.to_ascii_lowercase();
+                    let app_name = if low.contains("discord") {
+                        "Discord".to_string()
+                    } else if low.contains("teams") {
+                        "Teams".to_string()
+                    } else if low.contains("zoom") {
+                        "Zoom".to_string()
+                    } else if low.contains("telegram") {
+                        "Telegram".to_string()
+                    } else if low.contains("whatsapp") {
+                        "WhatsApp".to_string()
+                    } else if low.contains("chrome") || low.contains("msedge") || low.contains("firefox") {
+                        tr("Call").to_string()
+                    } else {
+                        let clean = stem.split(['_', '-']).next().unwrap_or(stem);
+                        let mut chars = clean.chars();
+                        match chars.next() {
+                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                            None => tr("Call").to_string(),
+                        }
+                    };
                     let same = st.call.as_ref().is_some_and(|c| c.exe.eq_ignore_ascii_case(&exe));
                     if !same {
                         st.call = Some(ActiveCall { app: app_name, exe, started: Instant::now() });
+                        let _ = self.to.audio.send(audio::Cmd::Watch(true));
                     }
                 } else if st.call.take().is_some() {
                     close_call = true;

@@ -197,8 +197,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Downloads | Island::Call => Some((super::settings::island_name(i).into(), Act::Toggle(What::Widget(i)))),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Downloads => Some((super::settings::island_name(i).into(), Act::Toggle(What::Widget(i)))),
+        Island::Status | Island::Apps | Island::Tray | Island::Call => None,
     }
 }
 
@@ -327,14 +327,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Downloads => {
-            f.gap(10.0);
+            f.gap(9.0);
             let active = st.download.as_ref().is_some_and(|(d, _)| d.active);
             let ring_col = if active { smooth_core::color::rgb(0x38bdf8) } else { smooth_core::color::rgb(0x4ade80) };
             f.add(24.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 10.5, 2.2, if active { 0.72 } else { 1.0 }, ring_col, c.track);
-                ui.p.icon(if active { g::DOWNLOAD } else { g::CHECK }, r, 11.0, ring_col);
+                ui.p.ring(r.cx(), r.cy(), 10.5, 2.8, if active { 0.35 } else { 1.0 }, ring_col, c.track);
+                ui.p.icon(if active { g::DOWN } else { g::CHECK }, r, 10.0, if active { c.text } else { ring_col });
             });
-            f.gap(6.0);
+            f.gap(7.0);
             let lbl = match &st.download {
                 Some((d, _)) if d.active => {
                     let mb = d.bytes as f64 / 1_048_576.0;
@@ -347,26 +347,58 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 Some(_) => tr("Done").to_string(),
                 None => String::new(),
             };
-            f.text(&lbl, 12.0, 600, c.text);
+            f.text(&lbl, 12.5, 700, c.text);
             f.gap(12.0);
             return;
         }
         Island::Call => {
-            f.gap(10.0);
+            f.gap(6.0);
             let Some(call) = &st.call else {
                 f.gap(10.0);
                 return;
             };
             let green = smooth_core::color::rgb(0x4ade80);
+            let red = smooth_core::color::rgb(0xef4444);
             let exe = call.exe.clone();
-            f.add(22.0, |ui, r| {
-                ui.picture(&IconRef::File(exe), r.center(20.0, 20.0));
+            let app_lbl = call.app.clone();
+            let from_x = f.x;
+            // App icon inside a green live-call ring + elapsed timer (clicking opens Call panel)
+            f.add(30.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 13.0, 2.0, 1.0, green, green);
+                ui.picture_rounded(&IconRef::File(exe.clone()), r.center(20.0, 20.0), 10.0);
             });
             f.gap(6.0);
             let secs = call.started.elapsed().as_secs() as i64;
             let timer = countdown(secs);
-            f.sized(&timer, "00:00", 12.0, 700, green);
-            f.gap(12.0);
+            f.sized(&timer, "00:00", 12.5, 700, green);
+            f.gap(6.0);
+            let open_r = rect(from_x, 2.0, f.x - from_x, f.h - 4.0);
+            if let Some(ui) = &mut f.ui {
+                ui.spot(open_r, &app_lbl, 16.0, Act::Toggle(What::Widget(Island::Call)));
+            }
+            // Inline Mic mute circle button
+            let mic_muted = st.sound.mic_muted;
+            f.add(30.0, |ui, r| {
+                let b = r.center(28.0, 28.0);
+                ui.p.circle(b.cx(), b.cy(), 14.0, if mic_muted { red } else { c.raised });
+                ui.p.icon(g::MIC, b, 13.0, if mic_muted { smooth_core::color::rgb(0xf8fafc) } else { c.text });
+                ui.spot(b, tr("Mic"), 14.0, Act::ToggleMicMute);
+            });
+            f.gap(4.0);
+            // Inline Sound / Deafen circle button
+            let sess_exe = st.sound.sessions.iter().find(|s| !s.exe.is_empty() && s.exe.eq_ignore_ascii_case(&call.exe)).map(|s| (s.exe.clone(), s.muted));
+            let snd_muted = sess_exe.as_ref().map_or(st.sound.muted, |(_, m)| *m);
+            let snd_act = match sess_exe {
+                Some((e, m)) => Act::MuteApp(e, !m),
+                None => Act::Mute,
+            };
+            f.add(30.0, |ui, r| {
+                let b = r.center(28.0, 28.0);
+                ui.p.circle(b.cx(), b.cy(), 14.0, if snd_muted { red } else { c.raised });
+                ui.p.icon(if snd_muted { g::MUTE } else { g::HEADPHONES }, b, 13.0, if snd_muted { smooth_core::color::rgb(0xf8fafc) } else { c.text });
+                ui.spot(b, tr("Sound"), 14.0, snd_act);
+            });
+            f.gap(6.0);
             return;
         }
         Island::Status => {

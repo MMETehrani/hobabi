@@ -284,6 +284,8 @@ pub enum Act {
     Connect(String, bool),
     Disconnect,
     Output(String),
+    MicDevice(String),
+    ToggleMicMute,
     Mixer,
     Mute,
     MuteApp(String, bool),

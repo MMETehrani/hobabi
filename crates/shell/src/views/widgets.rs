@@ -79,8 +79,12 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
-            Island::Downloads => (356.0, 146.0),
-            Island::Call => (328.0, (PAD * 2.0 + 28.0 + 132.0 + 28.0 + st.sound.devices.len().clamp(1, 4) as f32 * 40.0).min(max)),
+            Island::Downloads => (348.0, 126.0),
+            Island::Call => {
+                let mics = st.sound.mic_devices.len().clamp(1, 3) as f32;
+                let outs = st.sound.devices.len().clamp(1, 3) as f32;
+                (340.0, (PAD * 2.0 + 30.0 + 196.0 + 14.0 + 24.0 + mics * 40.0 + 12.0 + 24.0 + outs * 40.0).min(max))
+            }
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -250,22 +254,43 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 return;
             };
             let accent = if d.active { smooth_core::color::rgb(0x38bdf8) } else { smooth_core::color::rgb(0x4ade80) };
-            let card = a.cut_top(110.0);
+            let card = a.cut_top(90.0);
             ui.p.fill(card, 18.0, c.card);
+            // Subtle Refract-style progress tint wash on the left of the card
+            let wash_w = if d.active { (card.w * 0.34).round() } else { card.w };
+            ui.p.fill(rect(card.x, card.y, wash_w, card.h), 18.0, accent.alpha(0.14));
+
             let mut inner = card.inset(14.0, 12.0);
             let ring_box = inner.cut_left(52.0);
-            ui.p.ring(ring_box.cx(), ring_box.cy(), 22.0, 3.8, if d.active { 0.72 } else { 1.0 }, accent, c.track);
-            ui.p.icon(if d.active { g::DOWNLOAD } else { g::CHECK }, ring_box, 18.0, accent);
-            inner.cut_left(12.0);
-            ui.text(&d.name, inner.cut_top(20.0), 13.5, 700, c.text);
+            ui.p.ring(ring_box.cx(), ring_box.cy(), 22.0, 4.0, if d.active { 0.35 } else { 1.0 }, accent, c.track);
+            ui.p.icon(if d.active { g::DOWN } else { g::CHECK }, ring_box, 16.0, if d.active { c.text } else { accent });
+            inner.cut_left(14.0);
+
+            if !d.active {
+                let open_b = inner.cut_right(32.0).center(30.0, 30.0);
+                ui.icon_button(open_b, g::FOLDER, tr("Folder"), Act::Reveal(d.path.clone())).tip = Some(tr("Folder").into());
+                inner.cut_right(4.0);
+            }
+            ui.text(&d.name, inner.cut_top(22.0), 14.0, 700, c.text);
             let mb = d.bytes as f64 / 1_048_576.0;
             let size_s = if mb >= 1.0 { format!("{mb:.1} MB") } else { format!("{} KB", (d.bytes / 1024).max(1)) };
-            let sub = format!("{} · {size_s}", if d.active { tr("Downloading") } else { tr("Download complete") });
-            ui.text(&sub, inner.cut_top(18.0), 11.5, 500, accent);
-            inner.cut_top(10.0);
-            let btns = inner.cut_top(30.0).columns(2, 8.0);
-            ui.button(btns[0], Some(g::FILE), tr("Open"), Kind::Primary, Act::Url(d.path.clone()));
-            ui.button(btns[1], Some(g::FOLDER), tr("Folder"), Kind::Normal, Act::Reveal(d.path.clone()));
+            let sub = format!("{} · {size_s}", tr("Downloads"));
+            ui.text(&sub, inner.cut_top(19.0), 12.0, 400, c.dim);
+            let speed_lbl = if d.active && d.speed_bps > 0 {
+                let sp_mb = d.speed_bps as f64 / 1_048_576.0;
+                if sp_mb >= 1.0 {
+                    format!("{sp_mb:.1} MB/s")
+                } else {
+                    format!("{} KB/s", (d.speed_bps / 1024).max(1))
+                }
+            } else if d.active {
+                tr("Downloading").to_string()
+            } else {
+                tr("Download complete").to_string()
+            };
+            ui.text(&speed_lbl, inner.cut_top(19.0), 12.0, 600, accent);
+            let click_act = if d.active { Act::Reveal(d.path.clone()) } else { Act::Url(d.path.clone()) };
+            ui.spot(card, &d.name, 18.0, click_act);
         }
         Island::Call => {
             title(ui, &mut a, tr("Call"), "");
@@ -275,61 +300,115 @@ pub fn draw(ui: &mut Ui, w: &What) {
             };
             let green = smooth_core::color::rgb(0x4ade80);
             let red = smooth_core::color::rgb(0xef4444);
-            let card = a.cut_top(122.0);
-            ui.p.fill(card, 18.0, c.card);
-            let mut ci = card.inset(12.0, 12.0);
-            let mut top = ci.cut_top(42.0);
-            ui.picture(&IconRef::File(call.exe.clone()), top.cut_left(40.0).center(36.0, 36.0));
-            top.cut_left(10.0);
-            ui.text(&call.app, rect(top.x, top.y + 2.0, top.w, 18.0), 14.0, 700, c.text);
-            let secs = call.started.elapsed().as_secs() as i64;
-            ui.text(&smooth_core::date::countdown(secs), rect(top.x, top.y + 21.0, top.w, 16.0), 12.0, 600, green);
-            ci.cut_top(12.0);
+            let blue = smooth_core::color::rgb(0x38bdf8);
+            let white = smooth_core::color::rgb(0xf8fafc);
 
-            // 4 action buttons: Mic / Sound / Open / Close
+            // Top Call card: App icon + name + live timer + You/Others 30-bar level meters + 4 tall action tiles
+            let card = a.cut_top(196.0);
+            ui.p.fill(card, 20.0, c.card);
+            let mut ci = card.inset(14.0, 14.0);
+            let mut top = ci.cut_top(46.0);
+            ui.picture_rounded(&IconRef::File(call.exe.clone()), top.cut_left(46.0).center(44.0, 44.0), 12.0);
+            top.cut_left(12.0);
+            ui.text(&call.app, rect(top.x, top.y + 3.0, top.w, 20.0), 15.0, 700, c.text);
+            let secs = call.started.elapsed().as_secs() as i64;
+            ui.text(&smooth_core::date::countdown(secs), rect(top.x, top.y + 24.0, top.w, 16.0), 12.5, 600, green);
+            ci.cut_top(14.0);
+
+            // Segmented level meters: You & Others (28 crisp vertical notches)
+            let mic_muted = st.sound.mic_muted;
             let sess = st.sound.sessions.iter().find(|s| !s.exe.is_empty() && s.exe.eq_ignore_ascii_case(&call.exe));
             let app_muted = sess.is_some_and(|s| s.muted);
-            let btns = ci.cut_top(44.0).columns(4, 8.0);
-            let tile = |ui: &mut Ui, r: Rect, gl: char, lbl: &str, bg: smooth_core::color::Color, fg: smooth_core::color::Color, act: Act| {
-                ui.p.fill(r, 12.0, bg);
-                ui.p.icon(gl, rect(r.x, r.y + 4.0, r.w, 20.0), 15.0, fg);
-                ui.center(lbl, rect(r.x + 2.0, r.bottom() - 16.0, r.w - 4.0, 13.0), 10.0, 600, fg);
-                ui.spot(r, lbl, 12.0, act);
+            let draw_meter = |ui: &mut Ui, mut r: Rect, lbl: &str, active_col: smooth_core::color::Color, level: f32, off: bool| {
+                ui.text(lbl, r.cut_left(64.0), 11.5, 500, if off { red } else { c.dim });
+                let bars = 26usize;
+                let lit = if off { 0 } else { (level.clamp(0.0, 1.0) * bars as f32).round() as usize };
+                for (i, b) in r.inset(0.0, 3.0).columns(bars, 2.5).into_iter().enumerate() {
+                    ui.p.fill(b, 1.0, if i < lit { active_col } else { c.track });
+                }
             };
-            tile(ui, btns[0], g::MIC, tr("Mic"), c.raised, c.text, Act::Url("ms-settings:sound".into()));
+            let you_lvl = if mic_muted { 0.0 } else { 0.55 };
+            let oth_lvl = if app_muted { 0.0 } else { 0.35 };
+            draw_meter(ui, ci.cut_top(18.0), if mic_muted { tr("Mic off") } else { tr("You") }, green, you_lvl, mic_muted);
+            ci.cut_top(4.0);
+            draw_meter(ui, ci.cut_top(18.0), if app_muted { tr("Sound off") } else { tr("Others") }, blue, oth_lvl, app_muted);
+            ci.cut_top(14.0);
+
+            // 4 tall square action buttons: Mic / Sound / Open / Hang up
+            let btns = ci.cut_top(54.0).columns(4, 8.0);
+            let tile = |ui: &mut Ui, r: Rect, gl: char, lbl: &str, bg: smooth_core::color::Color, fg: smooth_core::color::Color, act: Act| {
+                ui.p.fill(r, 14.0, bg);
+                ui.p.icon(gl, rect(r.x, r.y + 7.0, r.w, 22.0), 16.0, fg);
+                ui.center(lbl, rect(r.x + 2.0, r.bottom() - 18.0, r.w - 4.0, 14.0), 10.5, 600, fg);
+                ui.spot(r, lbl, 14.0, act);
+            };
+            tile(ui, btns[0], g::MIC, if mic_muted { tr("Off") } else { tr("Mic") }, if mic_muted { red } else { c.raised }, if mic_muted { white } else { c.text }, Act::ToggleMicMute);
             tile(
                 ui,
                 btns[1],
-                if app_muted { g::MUTE } else { g::VOLUME[2] },
+                if app_muted { g::MUTE } else { g::HEADPHONES },
                 if app_muted { tr("Off") } else { tr("Sound") },
                 if app_muted { red } else { c.raised },
-                if app_muted { smooth_core::color::rgb(0xf8fafc) } else { c.text },
+                if app_muted { white } else { c.text },
                 if let Some(s) = sess { Act::MuteApp(s.exe.clone(), !s.muted) } else { Act::Mute },
             );
             tile(ui, btns[2], g::WINDOW, tr("Open"), c.raised, c.text, Act::Url(call.exe.clone()));
-            tile(ui, btns[3], g::CLOSE, tr("Close"), red, smooth_core::color::rgb(0xf8fafc), Act::Close);
+            tile(ui, btns[3], g::PHONE, tr("Hang up"), red, white, Act::Close);
 
+            // Speak into (Microphone picker)
+            a.cut_top(14.0);
+            ui.text(tr("Speak into"), a.cut_top(20.0), 11.5, 600, c.dim);
+            a.cut_top(4.0);
+            let mics: Vec<_> = st.sound.mic_devices.iter().take(3).collect();
+            if !mics.is_empty() {
+                let box_r = a.cut_top(mics.len() as f32 * 40.0);
+                ui.p.fill(box_r, 16.0, c.card);
+                let mut inner = box_r;
+                for (i, d) in mics.iter().enumerate() {
+                    let on = d.id == st.sound.mic_device;
+                    let r = inner.cut_top(40.0);
+                    if i > 0 {
+                        ui.p.fill(rect(r.x + 12.0, r.y, r.w - 24.0, 1.0), 0.0, c.track.alpha(0.5));
+                    }
+                    let mut ri = r.inset(12.0, 0.0);
+                    ui.p.icon(g::MIC, ri.cut_left(22.0), 14.0, if on { blue } else { c.dim });
+                    ri.cut_left(8.0);
+                    if on {
+                        let chk = ri.cut_right(22.0).center(18.0, 18.0);
+                        ui.p.circle(chk.cx(), chk.cy(), 9.0, blue);
+                        ui.p.icon(g::CHECK, chk, 10.5, smooth_core::color::rgb(0x111216));
+                    }
+                    ui.text(&d.name, ri, 12.5, if on { 600 } else { 400 }, c.text);
+                    ui.spot(r, &d.name, 12.0, Act::MicDevice(d.id.clone())).role = Role::Radio(on);
+                }
+            }
+
+            // Listen on (Output device picker)
             a.cut_top(12.0);
             ui.text(tr("Listen on"), a.cut_top(20.0), 11.5, 600, c.dim);
             a.cut_top(4.0);
-            for d in st.sound.devices.iter().take(4) {
-                if a.h < 36.0 {
-                    break;
+            let outs: Vec<_> = st.sound.devices.iter().take(3).collect();
+            if !outs.is_empty() {
+                let box_r = a.cut_top(outs.len() as f32 * 40.0);
+                ui.p.fill(box_r, 16.0, c.card);
+                let mut inner = box_r;
+                for (i, d) in outs.iter().enumerate() {
+                    let on = d.id == st.sound.device;
+                    let r = inner.cut_top(40.0);
+                    if i > 0 {
+                        ui.p.fill(rect(r.x + 12.0, r.y, r.w - 24.0, 1.0), 0.0, c.track.alpha(0.5));
+                    }
+                    let mut ri = r.inset(12.0, 0.0);
+                    ui.p.icon(if d.headphones { g::HEADPHONES } else { g::SPEAKER }, ri.cut_left(22.0), 14.0, if on { blue } else { c.dim });
+                    ri.cut_left(8.0);
+                    if on {
+                        let chk = ri.cut_right(22.0).center(18.0, 18.0);
+                        ui.p.circle(chk.cx(), chk.cy(), 9.0, blue);
+                        ui.p.icon(g::CHECK, chk, 10.5, smooth_core::color::rgb(0x111216));
+                    }
+                    ui.text(&d.name, ri, 12.5, if on { 600 } else { 400 }, c.text);
+                    ui.spot(r, &d.name, 12.0, Act::Output(d.id.clone())).role = Role::Radio(on);
                 }
-                let on = d.id == st.sound.device;
-                let r = a.cut_top(36.0);
-                ui.p.fill(r, 11.0, c.card);
-                let mut ri = r.inset(10.0, 0.0);
-                ui.p.icon(if d.headphones { g::HEADPHONES } else { g::SPEAKER }, ri.cut_left(22.0), 14.0, if on { c.accent } else { c.dim });
-                ri.cut_left(8.0);
-                if on {
-                    let chk = ri.cut_right(20.0).center(16.0, 16.0);
-                    ui.p.circle(chk.cx(), chk.cy(), 8.0, smooth_core::color::rgb(0x38bdf8));
-                    ui.p.icon(g::CHECK, chk, 10.0, smooth_core::color::rgb(0x111216));
-                }
-                ui.text(&d.name, ri, 12.5, if on { 600 } else { 400 }, c.text);
-                ui.spot(r, &d.name, 11.0, Act::Output(d.id.clone())).role = Role::Radio(on);
-                a.cut_top(4.0);
             }
         }
         Island::Apps => {
