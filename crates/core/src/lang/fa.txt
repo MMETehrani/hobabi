@@ -740,3 +740,4 @@ Open Phone Link to connect your phone = برای اتصال گوشی، فون ل
 No recent activity = فعالیت اخیری وجود ندارد
 Vertical sliders, neon active tiles = اسلایدرهای عمودی، کاشی‌های فعال نئونی
 Asymmetric blocks, bold lime highlights = بلوک‌های نامتقارن با هایلایت لیمویی پررنگ
+Sound settings = تنظیمات صدا

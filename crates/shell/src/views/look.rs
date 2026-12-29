@@ -102,8 +102,8 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
     ui.p.fill(peek_r, 14.0, bg);
     ui.p.unclip();
 
-    let preview = stage.center(172.0, 196.0);
-    draw_mini_preview(ui, preview, style);
+    let preview = stage.center(176.0, 196.0);
+    draw_mini_preview(ui, preview, panel, style);
 
     let left_btn = rect(stage.x + 4.0, stage.cy() - 17.0, 34.0, 34.0);
     let right_btn = rect(stage.right() - 38.0, stage.cy() - 17.0, 34.0, 34.0);
@@ -189,17 +189,404 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-/// Rich miniature preview with real icons, labels, and signature elements for each of the 6 styles.
-fn draw_mini_preview(ui: &mut Ui, r: Rect, style: PanelStyle) {
+/// Rich miniature preview tailored to BOTH the selected panel (`LookPanel`) and style (`PanelStyle`).
+fn draw_mini_preview(ui: &mut Ui, r: Rect, panel: LookPanel, style: PanelStyle) {
     let c = ui.c;
+    let tok = tokens(&c, style);
     let bg = if c.dark { rgb(0x0f1014) } else { rgb(0xf4f5f8) };
     let tile = if c.dark { rgb(0x1c1e26) } else { rgb(0xe5e7ee) };
     let text = if c.dark { rgb(0xf4f4f6) } else { rgb(0x14151a) };
     let dim = if c.dark { rgb(0x8e929f) } else { rgb(0x636775) };
     ui.p.fill(r, 16.0, bg);
     ui.p.stroke(r, 16.0, 1.0, c.track);
-    let mut a = r.inset(9.0, 8.0);
 
+    match panel {
+        LookPanel::Quick => draw_mini_quick(ui, r.inset(9.0, 8.0), style, bg, tile, text, dim),
+        LookPanel::Music => draw_mini_music(ui, r, style, tile, text, dim),
+        LookPanel::Calendar => draw_mini_calendar(ui, r.inset(9.0, 8.0), style, tile, text, dim, tok.accent),
+        LookPanel::Start => draw_mini_start(ui, r.inset(9.0, 8.0), style, tile, text, dim, tok.accent),
+        LookPanel::Ai => draw_mini_ai(ui, r.inset(9.0, 9.0), style, tile, text, dim, tok.accent),
+        LookPanel::Home => draw_mini_home(ui, r.inset(9.0, 8.0), style, tile, text, dim, tok),
+        LookPanel::Notifications => draw_mini_notifs(ui, r.inset(9.0, 8.0), tile, text, dim, tok),
+        LookPanel::Notes => draw_mini_notes(ui, r.inset(9.0, 8.0), tile, text, dim, tok),
+    }
+}
+
+fn draw_mini_music(ui: &mut Ui, r: Rect, style: PanelStyle, tile: Color, text: Color, dim: Color) {
+    let coral = rgb(0xff7a3c);
+    let lime = rgb(0xd4f258);
+    let ink = rgb(0x111216);
+    match style {
+        PanelStyle::Poster => {
+            ui.p.fill(r, 16.0, coral);
+            let mut a = r.inset(11.0, 10.0);
+            ui.text("Night Drive", a.cut_top(22.0), 14.5, 800, ink);
+            ui.text("Nadia Sol", a.cut_top(13.0), 8.5, 500, ink.alpha(0.75));
+            a.cut_top(18.0);
+            let mut mid = a.cut_top(76.0);
+            let mut left = mid.cut_left(68.0);
+            let play = left.cut_top(44.0).center(42.0, 42.0);
+            ui.p.circle(play.cx(), play.cy(), 21.0, ink);
+            ui.p.icon(g::PAUSE, play, 15.0, rgb(0xffffff));
+            left.cut_top(6.0);
+            let sm = left.cut_top(22.0).columns(2, 6.0);
+            for (b, gl) in [(sm[0], g::PREV), (sm[1], g::NEXT)] {
+                ui.p.circle(b.cx(), b.cy(), 10.5, ink.alpha(0.16));
+                ui.p.icon(gl, b, 8.5, ink);
+            }
+            mid.cut_left(8.0);
+            let cov = rect(mid.x, mid.y + 4.0, mid.w + 11.0, 68.0);
+            ui.p.fill_gradient(cov, 12.0, &[(0.0, rgb(0x3a243b)), (1.0, rgb(0x9a4c2a))], false);
+            a.cut_top(12.0);
+            let bar = a.cut_top(4.0);
+            ui.p.fill(bar, 2.0, ink.alpha(0.25));
+            ui.p.fill(rect(bar.x, bar.y, bar.w * 0.48, bar.h), 2.0, ink);
+        }
+        PanelStyle::Ink => {
+            let mut a = r.inset(11.0, 12.0);
+            ui.text("Night Drive", a.cut_top(22.0), 15.0, 800, text);
+            ui.text("Nadia Sol", a.cut_top(14.0), 8.5, 400, dim);
+            a.cut_top(18.0);
+            let wave = a.cut_top(46.0);
+            let heights = [0.3, 0.55, 0.85, 0.6, 0.95, 0.7, 0.45, 0.8, 0.9, 0.5, 0.65, 0.4, 0.75, 0.9, 0.6, 0.35, 0.7, 0.85, 0.5, 0.4];
+            let step = wave.w / heights.len() as f32;
+            for (i, h) in heights.into_iter().enumerate() {
+                let bh = (wave.h * h).max(4.0);
+                let col = if i < 9 { coral } else { dim.alpha(0.45) };
+                ui.p.fill(rect(wave.x + i as f32 * step + 1.5, wave.cy() - bh * 0.5, (step - 3.0).max(2.0), bh), 1.5, col);
+            }
+            a.cut_top(14.0);
+            let ctrl = a.cut_top(28.0).columns(3, 6.0);
+            ui.p.icon(g::PREV, ctrl[0], 12.0, text);
+            ui.p.icon(g::PAUSE, ctrl[1], 16.0, text);
+            ui.p.icon(g::NEXT, ctrl[2], 12.0, text);
+        }
+        PanelStyle::Pebbles => {
+            let mut a = r.inset(10.0, 10.0);
+            let mut top = a.cut_top(52.0);
+            let cov = top.cut_left(50.0).center(48.0, 48.0);
+            ui.p.fill_gradient(cov, 12.0, &[(0.0, rgb(0x4a2545)), (1.0, coral)], false);
+            top.cut_left(8.0);
+            ui.text("Night Drive", top.cut_top(18.0), 11.5, 700, text);
+            ui.text("Nadia Sol", top.cut_top(13.0), 8.5, 400, dim);
+            a.cut_top(12.0);
+            let mut mid = a.cut_top(42.0);
+            let p_l = mid.cut_left(36.0).center(34.0, 34.0);
+            let p_r = mid.cut_right(36.0).center(34.0, 34.0);
+            ui.p.circle(p_l.cx(), p_l.cy(), 17.0, tile);
+            ui.p.icon(g::PREV, p_l, 11.0, text);
+            ui.p.circle(p_r.cx(), p_r.cy(), 17.0, tile);
+            ui.p.icon(g::NEXT, p_r, 11.0, text);
+            let pill = mid.inset(6.0, 2.0);
+            ui.p.fill(pill, 19.0, coral);
+            ui.p.icon(g::PAUSE, pill, 14.0, ink);
+            a.cut_top(14.0);
+            let bar = a.cut_top(5.0);
+            ui.p.fill(bar, 2.5, tile);
+            ui.p.fill(rect(bar.x, bar.y, bar.w * 0.45, bar.h), 2.5, coral);
+        }
+        PanelStyle::Deck | PanelStyle::Bento | PanelStyle::Graphite => {
+            ui.p.fill(r, 16.0, rgb(0x281b15));
+            let mut a = r.inset(10.0, 16.0);
+            let disc_area = a.cut_top(86.0);
+            let lp_cx = disc_area.cx() + 18.0;
+            let lp_cy = disc_area.cy();
+            ui.p.circle(lp_cx, lp_cy, 38.0, rgb(0x0b0c10));
+            ui.p.ring(lp_cx, lp_cy, 30.0, 0.8, 1.0, rgb(0xffffff).alpha(0.10), rgb(0xffffff).alpha(0.10));
+            ui.p.circle(lp_cx, lp_cy, 13.0, coral);
+            let sleeve = rect(disc_area.x + 6.0, disc_area.y + 4.0, 74.0, 74.0);
+            ui.p.fill_gradient(sleeve, 10.0, &[(0.0, rgb(0x9a623c)), (1.0, rgb(0x524833))], false);
+            a.cut_top(12.0);
+            ui.center("Golden Hour", a.cut_top(16.0), 11.0, 700, text);
+            a.cut_top(8.0);
+            let play = a.cut_top(30.0).center(28.0, 28.0);
+            ui.p.circle(play.cx(), play.cy(), 14.0, lime);
+            ui.p.icon(g::PAUSE, play, 11.0, ink);
+        }
+        PanelStyle::Onde | PanelStyle::Glow => {
+            let mut a = r.inset(10.0, 10.0);
+            let cov = a.cut_top(92.0);
+            ui.p.fill_gradient(cov, 12.0, &[(0.0, rgb(0x2d4b73)), (1.0, rgb(0x6d3b63))], false);
+            ui.text("Night Drive", rect(cov.x + 8.0, cov.bottom() - 26.0, cov.w - 16.0, 14.0), 10.5, 700, rgb(0xffffff));
+            ui.text("The Quiet Hours", rect(cov.x + 8.0, cov.bottom() - 13.0, cov.w - 16.0, 10.0), 7.5, 400, rgb(0xffffff).alpha(0.75));
+            a.cut_top(10.0);
+            let bar = a.cut_top(4.0);
+            ui.p.fill(bar, 2.0, tile);
+            ui.p.fill(rect(bar.x, bar.y, bar.w * 0.55, bar.h), 2.0, rgb(0x38bdf8));
+            a.cut_top(12.0);
+            let ctrl = a.cut_top(30.0).columns(3, 6.0);
+            ui.p.icon(g::PREV, ctrl[0], 11.0, text);
+            let pc = ctrl[1].center(28.0, 28.0);
+            ui.p.circle(pc.cx(), pc.cy(), 14.0, text);
+            ui.p.icon(g::PAUSE, pc, 11.0, ink);
+            ui.p.icon(g::NEXT, ctrl[2], 11.0, text);
+        }
+    }
+}
+
+fn draw_mini_calendar(ui: &mut Ui, mut a: Rect, style: PanelStyle, tile: Color, text: Color, dim: Color, accent: Color) {
+    let red = rgb(0xef4444);
+    match style {
+        PanelStyle::Pebbles | PanelStyle::Poster | PanelStyle::Bento => {
+            ui.text("Wed 23", a.cut_top(14.0), 9.5, 700, text);
+            a.cut_top(6.0);
+            let cards = [(rgb(0x4c2838), rgb(0xf472b6), "Films"), (rgb(0x193c2d), rgb(0x4ade80), "Review"), (rgb(0x433519), rgb(0xfacc15), "Call"), (rgb(0x1b3346), rgb(0x38bdf8), "Dentist")];
+            for row in cards.chunks(2) {
+                let cols = a.cut_top(44.0).columns(2, 5.0);
+                for (r, &(bg, bar, lbl)) in cols.into_iter().zip(row) {
+                    ui.p.fill(r, 9.0, bg);
+                    ui.p.fill(rect(r.x + 7.0, r.y + 7.0, 14.0, 2.8), 1.4, bar);
+                    ui.text(lbl, rect(r.x + 7.0, r.bottom() - 18.0, r.w - 14.0, 12.0), 8.2, 700, text);
+                }
+                a.cut_top(5.0);
+            }
+            a.cut_top(6.0);
+            let td = a.cut_top(38.0);
+            ui.p.fill(td, 9.0, tile);
+            ui.text("To do", rect(td.x + 8.0, td.y + 6.0, td.w - 16.0, 10.0), 7.5, 600, dim);
+            ui.text("Send invoice", rect(td.x + 8.0, td.y + 18.0, td.w - 16.0, 12.0), 8.2, 500, text);
+        }
+        PanelStyle::Graphite | PanelStyle::Deck | PanelStyle::Glow => {
+            ui.text("Dec 21 – 27", a.cut_top(14.0), 9.5, 700, text);
+            a.cut_top(5.0);
+            let cols = a.cut_top(134.0).columns(5, 3.0);
+            for (i, col) in cols.into_iter().enumerate() {
+                if i == 2 {
+                    ui.p.fill(col, 8.0, tile);
+                }
+                ui.center(&format!("{}", 21 + i), rect(col.x, col.y + 4.0, col.w, 12.0), 8.5, 700, if i == 2 { red } else { dim });
+                if i == 2 {
+                    ui.p.fill(rect(col.x + 2.0, col.y + 26.0, col.w - 4.0, 16.0), 4.0, rgb(0x38bdf8).alpha(0.35));
+                    ui.p.fill(rect(col.x + 2.0, col.y + 64.0, col.w - 4.0, 1.5), 0.7, red);
+                    ui.p.fill(rect(col.x + 2.0, col.y + 82.0, col.w - 4.0, 16.0), 4.0, rgb(0xfacc15).alpha(0.35));
+                } else if i == 0 {
+                    ui.p.fill(rect(col.x + 2.0, col.y + 44.0, col.w - 4.0, 14.0), 4.0, rgb(0x4ade80).alpha(0.35));
+                } else if i == 3 {
+                    ui.p.fill(rect(col.x + 2.0, col.y + 96.0, col.w - 4.0, 14.0), 4.0, rgb(0xa78bfa).alpha(0.35));
+                }
+            }
+        }
+        PanelStyle::Onde | PanelStyle::Ink => {
+            ui.text("Wed 23", a.cut_top(14.0), 9.5, 700, text);
+            a.cut_top(6.0);
+            let mut body = a.cut_top(126.0);
+            let left = body.cut_left(64.0);
+            ui.p.fill(left, 9.0, tile);
+            for r in 0..4 {
+                for cc in 0..4 {
+                    let dot = rect(left.x + 9.0 + cc as f32 * 13.0, left.y + 14.0 + r as f32 * 22.0, 8.0, 8.0);
+                    let on = r == 2 && cc == 1;
+                    ui.p.fill(dot, 4.0, if on { text } else { dim.alpha(0.3) });
+                }
+            }
+            body.cut_left(6.0);
+            ui.p.fill(body, 9.0, tile);
+            let bi = body.inset(6.0, 8.0);
+            ui.p.fill(rect(bi.x, bi.y + 8.0, bi.w, 22.0), 5.0, accent.alpha(0.32));
+            ui.p.fill(rect(bi.x, bi.y + 52.0, bi.w, 1.5), 0.7, red);
+            ui.p.fill(rect(bi.x, bi.y + 72.0, bi.w, 22.0), 5.0, rgb(0xfacc15).alpha(0.30));
+        }
+    }
+}
+
+fn draw_mini_start(ui: &mut Ui, mut a: Rect, style: PanelStyle, tile: Color, text: Color, dim: Color, accent: Color) {
+    match style {
+        PanelStyle::Poster | PanelStyle::Pebbles | PanelStyle::Bento => {
+            let hero = a.cut_top(44.0);
+            ui.p.fill(hero, 10.0, rgb(0x4cc3ff));
+            ui.text("21:41", rect(hero.x + 8.0, hero.y + 6.0, hero.w - 16.0, 22.0), 16.0, 800, rgb(0x0d1520));
+            ui.text("Wed, Dec 23", rect(hero.x + 8.0, hero.y + 28.0, hero.w - 16.0, 10.0), 7.0, 600, rgb(0x0d1520).alpha(0.75));
+            a.cut_top(6.0);
+            ui.p.fill(a.cut_top(16.0), 8.0, tile);
+            a.cut_top(8.0);
+            for _ in 0..2 {
+                let row = a.cut_top(26.0).columns(4, 6.0);
+                for (i, b) in row.into_iter().enumerate() {
+                    let cols = [rgb(0xfacc15), rgb(0x38bdf8), rgb(0x4ade80), rgb(0xa78bfa)];
+                    ui.p.fill(b.center(20.0, 20.0), 6.0, cols[i]);
+                }
+                a.cut_top(6.0);
+            }
+        }
+        PanelStyle::Ink => {
+            ui.text("21:41", a.cut_top(24.0), 19.0, 300, text);
+            ui.text("Wed, Dec 23", a.cut_top(12.0), 7.5, 400, dim);
+            a.cut_top(8.0);
+            for row in [["Files", "Clock"], ["Edge", "Mail"], ["Notes", "Music"], ["Store", "Maps"]] {
+                let cols = a.cut_top(18.0).columns(2, 6.0);
+                for (r, name) in cols.into_iter().zip(row) {
+                    ui.p.circle(r.x + 6.0, r.cy(), 4.5, accent);
+                    ui.text(name, rect(r.x + 15.0, r.y, r.w - 15.0, r.h), 8.0, 500, text);
+                }
+                a.cut_top(4.0);
+            }
+            a.cut_top(14.0);
+            ui.p.fill(a.cut_top(16.0), 8.0, tile);
+        }
+        PanelStyle::Glow | PanelStyle::Deck => {
+            let hero = a.cut_top(44.0);
+            ui.p.fill_gradient(hero, 10.0, &[(0.0, rgb(0x0a1020)), (1.0, rgb(0x1e3a5f))], false);
+            ui.text("21:41", rect(hero.x + 8.0, hero.y + 8.0, 62.0, 24.0), 17.0, 800, rgb(0xffffff));
+            ui.text("Good evening", rect(hero.x + 70.0, hero.y + 14.0, hero.w - 76.0, 14.0), 7.5, 600, rgb(0xffffff).alpha(0.85));
+            a.cut_top(6.0);
+            ui.p.fill(a.cut_top(16.0), 8.0, tile);
+            a.cut_top(8.0);
+            for _ in 0..2 {
+                let row = a.cut_top(24.0).columns(4, 6.0);
+                for (i, b) in row.into_iter().enumerate() {
+                    let cols = [rgb(0x38bdf8), rgb(0xf472b6), rgb(0x4ade80), rgb(0xf59e0b)];
+                    ui.p.fill(b.center(18.0, 18.0), 5.0, cols[i]);
+                }
+                a.cut_top(6.0);
+            }
+            a.cut_top(4.0);
+            ui.p.fill(a.cut_top(24.0), 8.0, tile);
+        }
+        PanelStyle::Onde | PanelStyle::Graphite => {
+            ui.p.fill(a.cut_top(18.0), 9.0, tile);
+            a.cut_top(6.0);
+            let seg = a.cut_top(14.0).center(74.0, 14.0);
+            ui.p.fill(seg, 7.0, tile);
+            ui.p.fill(rect(seg.x + 1.0, seg.y + 1.0, seg.w * 0.5, seg.h - 2.0), 6.0, accent.alpha(0.35));
+            a.cut_top(10.0);
+            for _ in 0..3 {
+                let row = a.cut_top(26.0).columns(4, 6.0);
+                for (i, b) in row.into_iter().enumerate() {
+                    let cols = [rgb(0xfacc15), rgb(0x38bdf8), rgb(0xa78bfa), rgb(0x4ade80)];
+                    ui.p.fill(b.center(20.0, 20.0), 6.0, cols[i]);
+                }
+                a.cut_top(6.0);
+            }
+        }
+    }
+}
+
+fn draw_mini_ai(ui: &mut Ui, mut a: Rect, style: PanelStyle, tile: Color, text: Color, dim: Color, accent: Color) {
+    let coral = rgb(0xee8561);
+    let sky = rgb(0x4cc3ff);
+    let ink = rgb(0x111216);
+    match style {
+        PanelStyle::Pebbles | PanelStyle::Bento | PanelStyle::Deck => {
+            ui.text("Claude", a.cut_top(16.0), 10.0, 700, text);
+            a.cut_top(8.0);
+            let cols = a.cut_top(92.0).columns(2, 8.0);
+            for (r, (col, frac, pct, lbl)) in cols.into_iter().zip([(coral, 0.36, "36%", "Session"), (sky, 0.22, "20%", "Week")]) {
+                let mut ri = r;
+                let bat = ri.cut_left(28.0);
+                ui.p.fill(rect(bat.cx() - 5.0, bat.y, 10.0, 3.0), 1.5, dim.alpha(0.4));
+                let body = rect(bat.x, bat.y + 4.0, bat.w, bat.h - 4.0);
+                ui.p.fill(body, 7.0, tile);
+                let fh = (body.h * frac).max(14.0);
+                ui.p.fill(rect(body.x, body.bottom() - fh, body.w, fh), 7.0, col);
+                ri.cut_left(4.0);
+                ui.text(pct, rect(ri.x, ri.y + 18.0, ri.w, 16.0), 11.5, 700, text);
+                ui.text(lbl, rect(ri.x, ri.y + 36.0, ri.w, 12.0), 7.5, 500, dim);
+            }
+            a.cut_top(10.0);
+            ui.p.fill(a.cut_top(38.0), 9.0, tile);
+        }
+        PanelStyle::Poster => {
+            ui.text("Usage", a.cut_top(14.0), 10.0, 700, text);
+            a.cut_top(6.0);
+            let hero = a.cut_top(104.0);
+            ui.p.fill(hero, 12.0, tile);
+            ui.text("Claude", rect(hero.x + 9.0, hero.y + 8.0, hero.w - 18.0, 14.0), 9.0, 700, text);
+            let fill = rect(hero.x, hero.y + 32.0, hero.w, hero.h - 32.0);
+            ui.p.fill(fill, 12.0, coral);
+            ui.text("62%", rect(fill.x + 10.0, fill.y + 12.0, fill.w - 20.0, 32.0), 26.0, 800, ink);
+            ui.text("left until 2h 10", rect(fill.x + 10.0, fill.y + 48.0, fill.w - 20.0, 12.0), 7.5, 500, ink.alpha(0.8));
+            a.cut_top(8.0);
+            let wk = a.cut_top(34.0);
+            ui.p.fill(wk, 10.0, tile);
+            ui.p.fill(rect(wk.x, wk.y, wk.w * 0.39, wk.h), 10.0, coral.alpha(0.28));
+            ui.text("Week", rect(wk.x + 8.0, wk.y + 6.0, 50.0, 12.0), 8.5, 700, text);
+            ui.right("39%", rect(wk.right() - 40.0, wk.y + 9.0, 32.0, 14.0), 9.0, 700, text);
+        }
+        PanelStyle::Onde | PanelStyle::Graphite | PanelStyle::Ink | PanelStyle::Glow => {
+            ui.text("AI limits", a.cut_top(15.0), 10.0, 700, text);
+            a.cut_top(6.0);
+            for (name, v1, v2) in [("Claude", 0.42, 0.66), ("Codex", 0.19, 0.39)] {
+                let card = a.cut_top(66.0);
+                ui.p.fill(card, 10.0, tile);
+                let mut ci = card.inset(9.0, 7.0);
+                ui.text(name, ci.cut_top(14.0), 9.0, 700, text);
+                ci.cut_top(5.0);
+                for v in [v1, v2] {
+                    let b = ci.cut_top(6.0);
+                    ui.p.fill(b, 3.0, dim.alpha(0.25));
+                    ui.p.fill(rect(b.x, b.y, b.w * v, b.h), 3.0, accent);
+                    ci.cut_top(10.0);
+                }
+                a.cut_top(8.0);
+            }
+        }
+    }
+}
+
+fn draw_mini_home(ui: &mut Ui, mut a: Rect, _style: PanelStyle, tile: Color, text: Color, dim: Color, tok: ThemeTokens) {
+    let nav = a.cut_top(18.0);
+    ui.p.fill(nav, 9.0, tile);
+    ui.p.fill(rect(nav.x + 2.0, nav.y + 2.0, 44.0, nav.h - 4.0), 7.0, tok.accent);
+    ui.center("Today", rect(nav.x + 2.0, nav.y + 2.0, 44.0, nav.h - 4.0), 7.5, 700, tok.on_accent);
+    a.cut_top(7.0);
+    let ag = a.cut_top(58.0);
+    ui.p.fill(ag, tok.radius.min(12.0), tile);
+    ui.p.fill(rect(ag.x + 8.0, ag.y + 10.0, 3.0, 16.0), 1.5, tok.accent);
+    ui.text("Standup", rect(ag.x + 16.0, ag.y + 10.0, ag.w - 24.0, 14.0), 8.5, 600, text);
+    ui.p.fill(rect(ag.x + 8.0, ag.y + 34.0, 3.0, 16.0), 1.5, tok.secondary);
+    ui.text("Design review", rect(ag.x + 16.0, ag.y + 34.0, ag.w - 24.0, 14.0), 8.5, 600, text);
+    a.cut_top(6.0);
+    let med = a.cut_top(34.0);
+    ui.p.fill(med, tok.radius.min(11.0), tile);
+    ui.p.fill(rect(med.x + 6.0, med.y + 6.0, 22.0, 22.0), 6.0, tok.accent);
+    ui.text("Now playing", rect(med.x + 34.0, med.y + 9.0, med.w - 42.0, 14.0), 8.0, 600, text);
+    a.cut_top(6.0);
+    let td = a.cut_top(44.0);
+    ui.p.fill(td, tok.radius.min(11.0), tile);
+    for (i, lbl) in ["Send invoice", "Buy coffee"].into_iter().enumerate() {
+        let y = td.y + 8.0 + i as f32 * 18.0;
+        ui.p.ring(td.x + 13.0, y + 6.0, 4.5, 1.2, 1.0, dim, dim);
+        ui.text(lbl, rect(td.x + 24.0, y, td.w - 30.0, 12.0), 8.0, 500, text);
+    }
+}
+
+fn draw_mini_notifs(ui: &mut Ui, mut a: Rect, tile: Color, text: Color, dim: Color, tok: ThemeTokens) {
+    let mut h = a.cut_top(16.0);
+    ui.text("Notifications", h.cut_left(86.0), 9.5, 700, text);
+    let pill = h.cut_left(18.0).center(16.0, 13.0);
+    ui.p.fill(pill, 6.5, tok.accent.alpha(0.25));
+    ui.center("3", pill, 7.5, 700, tok.accent);
+    a.cut_top(6.0);
+    for (col, app, body) in [(rgb(0x25d366), "WhatsApp", "See you at 6!"), (rgb(0x38bdf8), "Mail", "Design review notes"), (rgb(0xa78bfa), "Discord", "Joined voice")] {
+        let card = a.cut_top(44.0);
+        ui.p.fill(card, tok.radius.min(12.0), tile);
+        ui.p.circle(card.x + 15.0, card.cy(), 9.0, col);
+        ui.text(app, rect(card.x + 30.0, card.y + 8.0, card.w - 38.0, 12.0), 8.2, 700, text);
+        ui.text(body, rect(card.x + 30.0, card.y + 22.0, card.w - 38.0, 12.0), 7.5, 400, dim);
+        a.cut_top(6.0);
+    }
+}
+
+fn draw_mini_notes(ui: &mut Ui, mut a: Rect, tile: Color, text: Color, dim: Color, tok: ThemeTokens) {
+    let side = a.cut_left(52.0);
+    ui.p.fill(side, 9.0, tile);
+    for i in 0..4 {
+        let r = rect(side.x + 5.0, side.y + 8.0 + i as f32 * 24.0, side.w - 10.0, 18.0);
+        ui.p.fill(r, 5.0, if i == 0 { tok.accent.alpha(0.32) } else { dim.alpha(0.12) });
+    }
+    a.cut_left(6.0);
+    ui.p.fill(a, 10.0, tile);
+    let mut ei = a.inset(8.0, 8.0);
+    ui.text("Sprint plan", ei.cut_top(16.0), 9.5, 700, text);
+    ei.cut_top(6.0);
+    for (done, line) in [(true, "Ship Looks"), (true, "Add Mail"), (false, "Polish UI")] {
+        let row = ei.cut_top(18.0);
+        ui.p.fill(rect(row.x, row.y + 3.0, 9.0, 9.0), 3.0, if done { tok.accent } else { dim.alpha(0.35) });
+        ui.text(line, rect(row.x + 14.0, row.y, row.w - 14.0, row.h), 8.0, 500, if done { dim } else { text });
+    }
+}
+
+fn draw_mini_quick(ui: &mut Ui, mut a: Rect, style: PanelStyle, bg: Color, tile: Color, text: Color, dim: Color) {
     match style {
         PanelStyle::Onde => {
             let mut h = a.cut_top(13.0);

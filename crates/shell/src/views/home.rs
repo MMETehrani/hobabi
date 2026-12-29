@@ -226,15 +226,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
             return (W_HUB.min(ctx.w - 24.0), y.min(ctx.h - 24.0));
         }
         HomeMode::Music => {
-            let vinyl = matches!(
-                st.cfg.look.style_for(smooth_core::config::LookPanel::Music),
-                smooth_core::config::PanelStyle::Graphite
-                    | smooth_core::config::PanelStyle::Pebbles
-                    | smooth_core::config::PanelStyle::Poster
-                    | smooth_core::config::PanelStyle::Bento
-                    | smooth_core::config::PanelStyle::Deck
-            );
-            return if vinyl { (532.0f32.min(ctx.w - 24.0), 268.0) } else { (368.0, 512.0f32.min(ctx.h - 24.0)) };
+            use smooth_core::config::PanelStyle as S;
+            return match st.cfg.look.style_for(smooth_core::config::LookPanel::Music) {
+                S::Poster => (356.0, 486.0f32.min(ctx.h - 24.0)),
+                S::Ink => (360.0, 384.0f32.min(ctx.h - 24.0)),
+                S::Pebbles => (360.0, 392.0f32.min(ctx.h - 24.0)),
+                S::Graphite | S::Bento | S::Deck => (532.0f32.min(ctx.w - 24.0), 268.0),
+                S::Onde | S::Glow => (368.0, 512.0f32.min(ctx.h - 24.0)),
+            };
         }
         HomeMode::Tools => return (456.0f32.min(ctx.w - 24.0), 544.0f32.min(ctx.h - 24.0)),
         HomeMode::Calendar => {
@@ -292,15 +291,14 @@ pub fn draw(ui: &mut Ui) {
     match ui.st.home_mode {
         HomeMode::Dashboard => return draw_dashboard(ui),
         HomeMode::Music => {
-            let vinyl = matches!(
-                ui.st.cfg.look.style_for(smooth_core::config::LookPanel::Music),
-                smooth_core::config::PanelStyle::Graphite
-                    | smooth_core::config::PanelStyle::Pebbles
-                    | smooth_core::config::PanelStyle::Poster
-                    | smooth_core::config::PanelStyle::Bento
-                    | smooth_core::config::PanelStyle::Deck
-            );
-            return if vinyl { draw_vinyl_music(ui) } else { draw_full_music(ui) };
+            use smooth_core::config::PanelStyle as S;
+            return match ui.st.cfg.look.style_for(smooth_core::config::LookPanel::Music) {
+                S::Poster => draw_poster_music(ui),
+                S::Ink => draw_ink_music(ui),
+                S::Pebbles => draw_pebbles_music(ui),
+                S::Graphite | S::Bento | S::Deck => draw_vinyl_music(ui),
+                S::Onde | S::Glow => draw_full_music(ui),
+            };
         }
         HomeMode::Tools => return draw_tools(ui),
         HomeMode::Calendar => {
@@ -1880,6 +1878,261 @@ fn draw_full_music(ui: &mut Ui) {
     let _ = c;
 }
 
+/// Poster Music Look: Bold vibrant coral-orange surface, huge dark title, giant black Play circle + peeking cover art.
+fn draw_poster_music(ui: &mut Ui) {
+    let st = ui.st;
+    let full = ui.p.area();
+    let coral = rgb(0xff7a3c);
+    let ink = rgb(0x111216);
+    ui.p.fill(full, 24.0, coral);
+
+    let mut a = full.inset(20.0, 18.0);
+    let back = a.cut_top(34.0).cut_left(34.0);
+    ui.p.circle(back.cx(), back.cy(), 17.0, ink.alpha(0.14));
+    ui.p.icon(g::LEFT, back, 13.0, ink);
+    ui.spot(back, tr("Back"), 17.0, Act::HomeMode(HomeMode::Dashboard));
+
+    let Some(t) = &st.track else {
+        ui.empty(a, g::HEADPHONES, tr("Nothing playing"), "");
+        return;
+    };
+
+    a.cut_top(12.0);
+    ui.text(&t.title, a.cut_top(42.0), 34.0, 800, ink);
+    ui.text(&t.artist, a.cut_top(22.0), 15.0, 500, ink.alpha(0.75));
+    a.cut_top(24.0);
+
+    // Middle row: Left giant black Play circle + 2 small circles below; Right peeking rounded album cover
+    let mut mid = a.cut_top(196.0);
+    let mut left = mid.cut_left(136.0);
+    let play_r = left.cut_top(112.0).center(96.0, 96.0);
+    ui.p.circle(play_r.cx(), play_r.cy(), 48.0, ink);
+    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, play_r, 28.0, rgb(0xffffff));
+    ui.spot(play_r, if t.playing { tr("Pause") } else { tr("Play") }, 48.0, Act::Media(smooth_platform::media::Cmd::Toggle));
+    left.cut_top(14.0);
+    let sm = left.cut_top(46.0).columns(2, 12.0);
+    for (r, gl, lbl, cmd) in
+        [(sm[0].center(44.0, 44.0), g::PREV, tr("Previous"), smooth_platform::media::Cmd::Prev), (sm[1].center(44.0, 44.0), g::NEXT, tr("Next"), smooth_platform::media::Cmd::Next)]
+    {
+        ui.p.circle(r.cx(), r.cy(), 22.0, ink.alpha(0.16));
+        ui.p.icon(gl, r, 15.0, ink);
+        ui.spot(r, lbl, 22.0, Act::Media(cmd));
+    }
+    mid.cut_left(14.0);
+    let cov = rect(mid.x, mid.y + 8.0, mid.w + 20.0, 180.0);
+    ui.p.clip(full);
+    if let Some((_, bmp, _)) = &st.cover {
+        ui.p.image(bmp, cov, 24.0, 1.0);
+    } else {
+        ui.p.fill_gradient(cov, 24.0, &[(0.0, rgb(0x3a243b)), (1.0, rgb(0x9a4c2a))], false);
+        ui.p.icon(g::HEADPHONES, cov, 44.0, rgb(0xffffff).alpha(0.6));
+    }
+    ui.p.unclip();
+
+    a.cut_top(16.0);
+    let pos = t.now();
+    let frac = if t.duration > 0.0 { (pos / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let bar = a.cut_top(6.0);
+    ui.p.fill(bar, 3.0, ink.alpha(0.22));
+    if frac > 0.0 {
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * frac).max(6.0), bar.h), 3.0, ink);
+    }
+    let seek = ui.spot(bar.inset(0.0, -6.0), tr("Seek"), 6.0, Act::Slide(Slide::Seek));
+    seek.role = Role::Slider;
+    seek.value = frac;
+    a.cut_top(6.0);
+    let mut times = a.cut_top(18.0);
+    ui.text(&countdown(pos as i64), times.cut_left(64.0), 12.0, 600, ink.alpha(0.75));
+    let rem = if t.duration > pos { format!("-{}", countdown((t.duration - pos) as i64)) } else { "0:00".into() };
+    ui.right(&rem, times.cut_right(64.0), 12.0, 600, ink.alpha(0.75));
+
+    a.cut_top(12.0);
+    let foot = a.cut_top(34.0).columns(4, 8.0);
+    for (r, gl, lbl, act) in [
+        (foot[0], g::WINDOW, tr("Open"), Act::App(t.app.clone())),
+        (foot[1], g::HEADPHONES, tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
+        (foot[2], g::HOME, tr("Today"), Act::HomeMode(HomeMode::Dashboard)),
+        (foot[3], g::MORE, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
+    ] {
+        ui.p.icon(gl, r, 16.0, ink.alpha(0.8));
+        ui.spot(r, lbl, 10.0, act);
+    }
+}
+
+/// Ink Music Look: Pure deep black surface, bold white title, interactive 38-bar coral waveform scrubber.
+fn draw_ink_music(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let full = ui.p.area();
+    let coral = rgb(0xff7a3c);
+    ui.p.fill(full, 24.0, if c.dark { rgb(0x0b0c10) } else { c.solid });
+
+    let mut a = full.inset(22.0, 18.0);
+    let back = a.cut_top(30.0).cut_left(30.0);
+    ui.icon_button(back, g::LEFT, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+
+    let Some(t) = &st.track else {
+        ui.empty(a, g::HEADPHONES, tr("Nothing playing"), "");
+        return;
+    };
+
+    a.cut_top(8.0);
+    ui.text(&t.title, a.cut_top(40.0), 32.0, 800, c.text);
+    ui.text(&t.artist, a.cut_top(22.0), 14.5, 400, c.dim);
+    a.cut_top(26.0);
+
+    // 38-bar interactive waveform scrubber
+    let pos = t.now();
+    let frac = if t.duration > 0.0 { (pos / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let wave = a.cut_top(74.0);
+    let bars = 38usize;
+    let lit = (frac * bars as f32).round() as usize;
+    let step = wave.w / bars as f32;
+    let seed = t.title.bytes().fold(17u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+    for i in 0..bars {
+        let phase = (i as f32 * 0.48 + (seed % 11) as f32).sin().abs();
+        let env = (1.0 - ((i as f32 / (bars - 1) as f32) * 2.0 - 1.0).abs() * 0.45).clamp(0.25, 1.0);
+        let live = if t.playing { st.levels[i % st.levels.len()] * 0.25 } else { 0.0 };
+        let h = (wave.h * (0.18 + phase * 0.68 + live) * env).clamp(8.0, wave.h);
+        let x = wave.x + i as f32 * step + 1.5;
+        let col = if i < lit { coral } else { c.dim.alpha(0.32) };
+        ui.p.fill(rect(x, wave.cy() - h * 0.5, (step - 3.0).max(2.5), h), 2.0, col);
+    }
+    let seek = ui.spot(wave, tr("Seek"), 12.0, Act::Slide(Slide::Seek));
+    seek.role = Role::Slider;
+    seek.value = frac;
+    seek.glow = None;
+
+    a.cut_top(12.0);
+    let mut times = a.cut_top(18.0);
+    ui.text(&countdown(pos as i64), times.cut_left(64.0), 12.0, 500, c.dim);
+    let rem = if t.duration > pos { format!("-{}", countdown((t.duration - pos) as i64)) } else { "0:00".into() };
+    ui.right(&rem, times.cut_right(64.0), 12.0, 500, c.dim);
+
+    a.cut_top(12.0);
+    let ctrl = a.cut_top(48.0).center(216.0, 48.0).columns(3, 12.0);
+    for (r, gl, sz, lbl, cmd) in [
+        (ctrl[0], g::PREV, 18.0, tr("Previous"), smooth_platform::media::Cmd::Prev),
+        (ctrl[1], if t.playing { g::PAUSE } else { g::PLAY }, 24.0, if t.playing { tr("Pause") } else { tr("Play") }, smooth_platform::media::Cmd::Toggle),
+        (ctrl[2], g::NEXT, 18.0, tr("Next"), smooth_platform::media::Cmd::Next),
+    ] {
+        ui.p.icon(gl, r, sz, c.text);
+        ui.spot(r, lbl, 14.0, Act::Media(cmd));
+    }
+
+    a.cut_top(16.0);
+    let foot = a.cut_top(32.0).columns(4, 8.0);
+    for (r, gl, lbl, act) in [
+        (foot[0], g::WINDOW, tr("Open"), Act::App(t.app.clone())),
+        (foot[1], g::HEADPHONES, tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
+        (foot[2], g::HOME, tr("Today"), Act::HomeMode(HomeMode::Dashboard)),
+        (foot[3], g::MORE, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
+    ] {
+        ui.p.icon(gl, r, 15.0, c.dim);
+        ui.spot(r, lbl, 10.0, act);
+    }
+}
+
+/// Pebbles Music Look: Square cover + EQ bars on top, giant coral pill Play flanked by circular Prev/Next, progress & volume.
+fn draw_pebbles_music(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let full = ui.p.area();
+    let coral = rgb(0xff7a3c);
+    let ink = rgb(0x111216);
+
+    let mut a = full.inset(20.0, 18.0);
+    let Some(t) = &st.track else {
+        ui.icon_button(a.cut_top(30.0).cut_left(30.0), g::LEFT, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+        ui.empty(a, g::HEADPHONES, tr("Nothing playing"), "");
+        return;
+    };
+
+    // Top row: rounded square cover (with floating < back circle) + track title & live coral EQ bars
+    let mut top = a.cut_top(124.0);
+    let cov = top.cut_left(124.0);
+    if let Some((_, bmp, _)) = &st.cover {
+        ui.p.image(bmp, cov, 22.0, 1.0);
+    } else {
+        ui.p.fill_gradient(cov, 22.0, &[(0.0, rgb(0x4a2545)), (1.0, coral)], false);
+        ui.p.icon(g::HEADPHONES, cov, 34.0, rgb(0xffffff).alpha(0.8));
+    }
+    let back = rect(cov.x + 8.0, cov.y + 8.0, 28.0, 28.0);
+    ui.p.circle(back.cx(), back.cy(), 14.0, rgb(0x0b0c10).alpha(0.68));
+    ui.p.icon(g::LEFT, back, 11.5, rgb(0xffffff));
+    ui.spot(back, tr("Back"), 14.0, Act::HomeMode(HomeMode::Dashboard));
+
+    top.cut_left(14.0);
+    ui.text(&t.title, rect(top.x, top.y + 6.0, top.w, 26.0), 21.0, 700, c.text);
+    ui.text(&t.artist, rect(top.x, top.y + 34.0, top.w, 18.0), 13.0, 400, c.dim);
+    // Live 5-bar coral equalizer
+    let eq_y = top.bottom() - 26.0;
+    for i in 0..5 {
+        let lv = if t.playing { st.levels[i % st.levels.len()].max(0.25 + (i % 3) as f32 * 0.2) } else { 0.2 };
+        let bh = (22.0 * lv).clamp(5.0, 22.0);
+        ui.p.fill(rect(top.x + i as f32 * 9.0, eq_y + (22.0 - bh), 4.5, bh), 2.2, coral);
+    }
+
+    a.cut_top(16.0);
+    // Giant tactile Pebbles transport row: [Prev circle] [Giant Coral Pill Play] [Next circle]
+    let mut mid = a.cut_top(72.0);
+    let prev_r = mid.cut_left(72.0);
+    let next_r = mid.cut_right(72.0);
+    let play_r = mid.inset(10.0, 0.0);
+    ui.p.circle(prev_r.cx(), prev_r.cy(), 36.0, c.card);
+    ui.p.icon(g::PREV, prev_r, 18.0, c.text);
+    ui.spot(prev_r, tr("Previous"), 36.0, Act::Media(smooth_platform::media::Cmd::Prev));
+
+    ui.p.fill(play_r, 36.0, coral);
+    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, play_r, 24.0, ink);
+    ui.spot(play_r, if t.playing { tr("Pause") } else { tr("Play") }, 36.0, Act::Media(smooth_platform::media::Cmd::Toggle));
+
+    ui.p.circle(next_r.cx(), next_r.cy(), 36.0, c.card);
+    ui.p.icon(g::NEXT, next_r, 18.0, c.text);
+    ui.spot(next_r, tr("Next"), 36.0, Act::Media(smooth_platform::media::Cmd::Next));
+
+    a.cut_top(16.0);
+    let pos = t.now();
+    let frac = if t.duration > 0.0 { (pos / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let bar = a.cut_top(6.0);
+    ui.p.fill(bar, 3.0, coral.alpha(0.22));
+    if frac > 0.0 {
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * frac).max(6.0), bar.h), 3.0, coral);
+    }
+    let seek = ui.spot(bar.inset(0.0, -5.0), tr("Seek"), 6.0, Act::Slide(Slide::Seek));
+    seek.role = Role::Slider;
+    seek.value = frac;
+    a.cut_top(5.0);
+    let mut times = a.cut_top(16.0);
+    ui.text(&countdown(pos as i64), times.cut_left(56.0), 11.5, 500, c.dim);
+    let rem = if t.duration > pos { format!("-{}", countdown((t.duration - pos) as i64)) } else { "0:00".into() };
+    ui.right(&rem, times.cut_right(56.0), 11.5, 500, c.dim);
+
+    a.cut_top(12.0);
+    let mut vol_row = a.cut_top(22.0);
+    ui.p.icon(super::bar::volume_glyph(st), vol_row.cut_left(24.0), 14.0, c.dim);
+    vol_row.cut_left(6.0);
+    let v_val = if st.sound.muted { 0.0 } else { st.sound.volume };
+    let v_bar = rect(vol_row.x, vol_row.cy() - 3.5, vol_row.w, 7.0);
+    ui.p.fill(v_bar, 3.5, c.track);
+    if v_val > 0.0 {
+        ui.p.fill(rect(v_bar.x, v_bar.y, (v_bar.w * v_val).max(7.0), v_bar.h), 3.5, c.text);
+    }
+    let vs = ui.spot(vol_row, tr("Volume"), 8.0, Act::Slide(Slide::Volume));
+    vs.role = Role::Slider;
+    vs.value = v_val;
+
+    a.cut_top(14.0);
+    let foot = a.cut_top(30.0).columns(4, 8.0);
+    for (r, gl, lbl, act) in [
+        (foot[0], g::WINDOW, tr("Open"), Act::App(t.app.clone())),
+        (foot[1], g::HEADPHONES, tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
+        (foot[2], g::HOME, tr("Today"), Act::HomeMode(HomeMode::Dashboard)),
+        (foot[3], g::MORE, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
+    ] {
+        ui.p.icon(gl, r, 15.0, c.dim);
+        ui.spot(r, lbl, 10.0, act);
+    }
+}
+
 /// Wide Vinyl / Turntable Music Look (Graphite / Pebbles / Poster / Bento / Deck):
 /// album sleeve on left with a black vinyl LP disc peeking out + warm accent seek bar + bright lime Play button.
 fn draw_vinyl_music(ui: &mut Ui) {
@@ -2336,8 +2589,17 @@ fn draw_calendar_2col(ui: &mut Ui) {
             ei.cut_top(8.0);
             idx += 2;
         }
-    } else if st.cfg.home.timeline {
-        // Inline Visual Timeline inside the 2-column Calendar!
+    } else if st.cfg.home.timeline || st.cfg.look.style_for(smooth_core::config::LookPanel::Calendar) == smooth_core::config::PanelStyle::Ink {
+        // Inline Visual Day Timeline inside the 2-column Calendar (with all-day chips + red current-time line!)
+        let all_day: Vec<&AgendaItem> = day_events.iter().filter(|e| e.all_day).collect();
+        for ev in all_day.iter().take(2) {
+            let mut row = ei.cut_top(22.0);
+            let col = ev.color.unwrap_or(c.accent);
+            ui.p.circle(row.x + 6.0, row.cy(), 3.5, col);
+            row.cut_left(16.0);
+            ui.text(&ev.title, row, 11.5, 600, c.text);
+            ei.cut_top(4.0);
+        }
         let timed: Vec<&AgendaItem> = day_events.iter().filter(|e| !e.all_day).collect();
         let start_hr = timed.iter().map(|e| (minutes(e.start) / 60).clamp(0, 22)).min().unwrap_or(8).saturating_sub(1).max(0);
         let end_hr = timed.iter().map(|e| ((minutes(e.end.max(e.start + 1800)) + 59) / 60).clamp(1, 24)).max().unwrap_or(18).min(24);
@@ -2351,22 +2613,47 @@ fn draw_calendar_2col(ui: &mut Ui) {
             let y = lane.y + ((h - start_hr) * 60) as f32 * px_per_min;
             if y <= lane.bottom() - 8.0 {
                 ui.text(&format!("{h:02}:00"), rect(ei.x, y - 6.0, axis_w - 4.0, 14.0), 9.5, 500, c.faint);
-                ui.p.fill(rect(lane.x, y, lane.w, 1.0), 0.0, c.track.alpha(0.6));
+                ui.p.fill(rect(lane.x, y, lane.w, 1.0), 0.0, c.track.alpha(0.55));
             }
             h += step;
         }
+        if sel == today {
+            let now_m = minutes(st.now) - start_hr * 60;
+            if now_m >= 0 && now_m <= (end_hr - start_hr) * 60 {
+                let ny = lane.y + now_m as f32 * px_per_min;
+                let red = rgb(0xef4444);
+                ui.p.circle(lane.x + 3.0, ny, 3.2, red);
+                ui.p.fill(rect(lane.x + 5.0, ny - 0.9, (lane.w - 6.0).max(4.0), 1.8), 0.9, red);
+            }
+        }
+        let mut prev_end = -1.0f32;
+        let mut prev_right = false;
         for ev in timed {
             let s_min = (minutes(ev.start) - start_hr * 60).max(0) as f32;
-            let e_min = ((minutes(ev.end.max(ev.start + 1800)) - start_hr * 60) as f32).max(s_min + 25.0);
+            let e_min = ((minutes(ev.end.max(ev.start + 1800)) - start_hr * 60) as f32).max(s_min + 30.0);
             let y = lane.y + s_min * px_per_min;
-            let bh = ((e_min - s_min) * px_per_min).max(24.0).min((lane.bottom() - y).max(20.0));
+            let max_bh = (lane.bottom() - y).max(24.0);
+            let bh = ((e_min - s_min) * px_per_min).clamp(24.0, max_bh);
+            let overlaps = y < prev_end - 2.0;
+            let (cx, cw) = if overlaps && !prev_right {
+                prev_right = true;
+                (lane.x + lane.w * 0.5 + 2.0, lane.w * 0.5 - 4.0)
+            } else {
+                prev_right = false;
+                (lane.x + 2.0, lane.w - 4.0)
+            };
+            prev_end = (y + bh).max(prev_end);
             let col = ev.color.unwrap_or(c.accent);
-            let card = rect(lane.x + 2.0, y, lane.w - 4.0, bh - 2.0);
-            ui.p.fill(card, 8.0, col.alpha(0.24));
-            ui.p.fill(rect(card.x, card.y + 3.0, 3.0, (card.h - 6.0).max(6.0)), 1.5, col);
-            ui.text(&ev.title, rect(card.x + 8.0, card.y + 2.0, card.w - 12.0, 16.0), 11.5, 600, c.text);
+            let card = rect(cx, y, cw.max(40.0), (bh - 2.0).max(20.0));
+            ui.p.fill(card, 9.0, col.alpha(0.24));
+            ui.p.fill(rect(card.x + 1.0, card.y + 3.0, 3.0, (card.h - 6.0).max(6.0)), 1.5, col);
+            ui.text(&ev.title, rect(card.x + 9.0, card.y + 3.0, (card.w - 13.0).max(20.0), 16.0), 11.5, 600, c.text);
+            if card.h >= 34.0 {
+                let rng = format!("{} – {}", st.clock(minutes(ev.start)), st.clock(minutes(ev.end.max(ev.start + 1800))));
+                ui.text(&rng, rect(card.x + 9.0, card.y + 19.0, (card.w - 13.0).max(20.0), 14.0), 10.0, 400, c.dim);
+            }
             let act = if !ev.link.is_empty() { Act::Url(ev.link.clone()) } else { Act::EventSelect(Some((ev.start, ev.title.clone()))) };
-            ui.spot(card, &ev.title, 8.0, act);
+            ui.spot(card, &ev.title, 9.0, act);
         }
     } else {
         for ev in &day_events {

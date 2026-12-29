@@ -94,15 +94,22 @@ pub fn tabs(st: &State) -> Vec<(String, char, StartTab)> {
     out
 }
 
-fn poster_start(st: &State) -> bool {
-    matches!(
-        st.cfg.look.style_for(smooth_core::config::LookPanel::Start),
-        smooth_core::config::PanelStyle::Poster | smooth_core::config::PanelStyle::Pebbles | smooth_core::config::PanelStyle::Bento | smooth_core::config::PanelStyle::Deck
-    )
+fn start_hero_kind(st: &State) -> u8 {
+    use smooth_core::config::PanelStyle as S;
+    match st.cfg.look.style_for(smooth_core::config::LookPanel::Start) {
+        S::Poster | S::Pebbles | S::Bento => 1, // Sky-Blue Poster Hero Banner
+        S::Glow | S::Deck => 2,                 // Atmospheric Cosmic Horizon Clock Banner
+        S::Ink => 3,                            // Minimalist Editorial Clock Header
+        S::Onde | S::Graphite => 0,
+    }
 }
 
 fn header_h(st: &State) -> f32 {
-    let hero = if poster_start(st) { 108.0 + 10.0 } else { 0.0 };
+    let hero = match start_hero_kind(st) {
+        1 | 2 => 108.0 + 10.0,
+        3 => 78.0 + 10.0,
+        _ => 0.0,
+    };
     hero + if st.cfg.search.library_tab { SEARCH_H + 10.0 + NAV_H } else { SEARCH_H }
 }
 
@@ -349,31 +356,92 @@ pub fn draw(ui: &mut Ui) {
 /// and native `ui.segments` `Pinned | Library` switcher.
 fn draw_header(ui: &mut Ui, mut r: Rect) {
     let (st, c) = (ui.st, ui.c);
-    if poster_start(st) {
-        // Sky-Blue Poster Hero Banner (Clock + Date + Quick Power icons) for Poster/Pebbles/Bento/Deck Start Looks!
-        let banner = r.cut_top(108.0);
-        r.cut_top(10.0);
-        let sky = smooth_core::color::rgb(0x4cc3ff);
-        let ink = smooth_core::color::rgb(0x0d1520);
-        ui.p.fill(banner, 20.0, sky);
-        let mut bi = banner.inset(20.0, 12.0);
-        let mut top_r = bi.cut_top(58.0);
-        for (gl, lbl, act) in [
-            (g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
-            (g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
-            (g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
-            (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
-        ] {
-            let b = top_r.cut_right(30.0).center(28.0, 28.0);
-            ui.p.icon(gl, b, 15.5, ink.alpha(0.85));
-            ui.spot(b, lbl, 14.0, act).tip = Some(lbl.into());
-            top_r.cut_right(4.0);
+    match start_hero_kind(st) {
+        1 => {
+            // Sky-Blue Poster Hero Banner (Clock + Date + Quick Power icons)
+            let banner = r.cut_top(108.0);
+            r.cut_top(10.0);
+            let sky = smooth_core::color::rgb(0x4cc3ff);
+            let ink = smooth_core::color::rgb(0x0d1520);
+            ui.p.fill(banner, 20.0, sky);
+            let mut bi = banner.inset(20.0, 12.0);
+            let mut top_r = bi.cut_top(58.0);
+            for (gl, lbl, act) in [
+                (g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+                (g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+                (g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+                (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+            ] {
+                let b = top_r.cut_right(30.0).center(28.0, 28.0);
+                ui.p.icon(gl, b, 15.5, ink.alpha(0.85));
+                ui.spot(b, lbl, 14.0, act).tip = Some(lbl.into());
+                top_r.cut_right(4.0);
+            }
+            let time = st.clock(smooth_core::date::minutes(st.now));
+            ui.text(&time, top_r, 44.0, 800, ink);
+            let today = st.today();
+            let date_str = if st.cfg.general.calendar.is_jalali() { smooth_core::i18n::jalali_long_date(today) } else { smooth_core::i18n::capital(&smooth_core::i18n::long_date(today)) };
+            ui.text(&date_str, bi, 13.5, 600, ink.alpha(0.80));
         }
-        let time = st.clock(smooth_core::date::minutes(st.now));
-        ui.text(&time, top_r, 44.0, 800, ink);
-        let today = st.today();
-        let date_str = if st.cfg.general.calendar.is_jalali() { smooth_core::i18n::jalali_long_date(today) } else { smooth_core::i18n::capital(&smooth_core::i18n::long_date(today)) };
-        ui.text(&date_str, bi, 13.5, 600, ink.alpha(0.80));
+        2 => {
+            // Atmospheric Cosmic Horizon Banner (Glow / Deck)
+            let banner = r.cut_top(108.0);
+            r.cut_top(10.0);
+            let white = smooth_core::color::rgb(0xf8fafc);
+            ui.p.fill_gradient(banner, 20.0, &[(0.0, smooth_core::color::rgb(0x090c14)), (0.65, smooth_core::color::rgb(0x112038)), (1.0, smooth_core::color::rgb(0x1d3b66))], false);
+            let mut bi = banner.inset(20.0, 14.0);
+            let mut top_r = bi.cut_top(28.0);
+            for (gl, lbl, act) in [
+                (g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+                (g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+                (g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+                (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+                (g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            ] {
+                let b = top_r.cut_right(30.0).center(28.0, 28.0);
+                ui.p.icon(gl, b, 14.5, white.alpha(0.82));
+                ui.spot(b, lbl, 14.0, act).tip = Some(lbl.into());
+                top_r.cut_right(4.0);
+            }
+            let time = st.clock(smooth_core::date::minutes(st.now));
+            let tw = ui.p.measure(&time, 42.0, 800) + 18.0;
+            let mut row = bi;
+            ui.text(&time, row.cut_left(tw), 42.0, 800, white);
+            let hr = smooth_core::date::minutes(st.now) / 60;
+            let greet = match hr {
+                5..=11 => tr("Good morning"),
+                12..=17 => tr("Good afternoon"),
+                _ => tr("Good evening"),
+            };
+            let today = st.today();
+            let date_str = if st.cfg.general.calendar.is_jalali() { smooth_core::i18n::jalali_long_date(today) } else { smooth_core::i18n::capital(&smooth_core::i18n::long_date(today)) };
+            ui.text(greet, rect(row.x, row.y + 8.0, row.w, 20.0), 14.5, 600, white);
+            ui.text(&date_str, rect(row.x, row.y + 30.0, row.w, 18.0), 12.5, 400, white.alpha(0.72));
+        }
+        3 => {
+            // Ink Minimalist Editorial Clock Header
+            let mut head = r.cut_top(78.0);
+            r.cut_top(10.0);
+            let mut top_r = head.cut_top(50.0);
+            for (gl, lbl, act) in [
+                (g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+                (g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+                (g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+                (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+                (g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            ] {
+                let b = top_r.cut_right(30.0).center(28.0, 28.0);
+                ui.p.icon(gl, b, 15.0, c.dim);
+                ui.spot(b, lbl, 14.0, act).tip = Some(lbl.into());
+                top_r.cut_right(4.0);
+            }
+            let time = st.clock(smooth_core::date::minutes(st.now));
+            ui.text(&time, top_r, 42.0, 300, c.text);
+            let today = st.today();
+            let date_str = if st.cfg.general.calendar.is_jalali() { smooth_core::i18n::jalali_long_date(today) } else { smooth_core::i18n::capital(&smooth_core::i18n::long_date(today)) };
+            ui.text(&date_str, head, 13.0, 400, c.dim);
+        }
+        _ => {}
     }
     let mut search_row = r.cut_top(SEARCH_H);
     if st.phone.connected {

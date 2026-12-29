@@ -739,3 +739,4 @@ Open Phone Link to connect your phone = Open Phone Link to connect your phone
 No recent activity = No recent activity
 Vertical sliders, neon active tiles = Vertical sliders, neon active tiles
 Asymmetric blocks, bold lime highlights = Asymmetric blocks, bold lime highlights
+Sound settings = Sound settings

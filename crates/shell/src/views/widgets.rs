@@ -564,12 +564,17 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
+fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
+    let is_poster = st.cfg.look.style_for(smooth_core::config::LookPanel::Ai) == smooth_core::config::PanelStyle::Poster;
+    if is_poster && !p.windows.is_empty() {
+        let extra_wk = if p.windows.len() > 1 { 58.0 } else { 0.0 };
+        return 26.0 + HEAD + 114.0 + extra_wk + lines as f32 * LINE + 10.0;
+    }
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
 fn plans_height(st: &State) -> f32 {
-    plans(st).map(|p| plan_height(p, utc(st))).sum()
+    plans(st).map(|p| plan_height(st, p, utc(st))).sum()
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -613,11 +618,48 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     if p.name != p.maker {
         ui.text(&p.maker, h, 12.0, 400, c.faint);
     }
-    let tank_look = matches!(
-        st.cfg.look.style_for(smooth_core::config::LookPanel::Ai),
-        smooth_core::config::PanelStyle::Pebbles | smooth_core::config::PanelStyle::Poster | smooth_core::config::PanelStyle::Bento | smooth_core::config::PanelStyle::Deck
-    );
-    if tank_look && p.windows.len() >= 2 {
+    let ai_style = st.cfg.look.style_for(smooth_core::config::LookPanel::Ai);
+    let poster_look = ai_style == smooth_core::config::PanelStyle::Poster;
+    let tank_look = matches!(ai_style, smooth_core::config::PanelStyle::Pebbles | smooth_core::config::PanelStyle::Bento | smooth_core::config::PanelStyle::Deck);
+    if poster_look && !p.windows.is_empty() {
+        let coral = smooth_core::color::rgb(0xe88b6e);
+        let ink = smooth_core::color::rgb(0x111216);
+        let w0 = p.windows[0].current(now);
+        let v0 = w0.used / 100.0;
+        let shown0 = st.cfg.ai.shown(v0).clamp(0.0, 1.0);
+        let hero = q.cut_top(108.0);
+        ui.p.fill(hero, 14.0, coral);
+        ui.text(&percent(shown0), rect(hero.x + 14.0, hero.y + 10.0, hero.w - 28.0, 56.0), 44.0, 800, ink);
+        let left0 = w0.resets_at - now;
+        let sub0 = if w0.resets_at == 0 {
+            window_name(&w0)
+        } else if left0 > 0 {
+            format!("{} · {}", window_name(&w0), tr("resets in {}").replace("{}", &span(left0)))
+        } else {
+            format!("{} · {}", window_name(&w0), tr("just reset"))
+        };
+        ui.text(&sub0, rect(hero.x + 16.0, hero.bottom() - 28.0, hero.w - 32.0, 18.0), 12.5, 500, ink.alpha(0.80));
+        q.cut_top(8.0);
+        if let Some(w1_raw) = p.windows.get(1) {
+            let w1 = w1_raw.current(now);
+            let v1 = w1.used / 100.0;
+            let shown1 = st.cfg.ai.shown(v1).clamp(0.0, 1.0);
+            let wk = q.cut_top(48.0);
+            ui.p.fill(wk, 12.0, c.raised);
+            if shown1 > 0.0 {
+                ui.p.fill(rect(wk.x, wk.y, (wk.w * shown1).max(16.0), wk.h), 12.0, coral.alpha(0.28));
+            }
+            let mut wi = wk.inset(12.0, 6.0);
+            ui.right(&percent(shown1), wi.cut_right(54.0), 15.0, 700, c.text);
+            ui.text(&window_name(&w1), wi.cut_top(18.0), 12.5, 700, c.text);
+            let left1 = w1.resets_at - now;
+            if w1.resets_at != 0 {
+                let when1 = if left1 > 0 { tr("resets in {}").replace("{}", &span(left1)) } else { tr("just reset").into() };
+                ui.text(&when1, wi, 11.0, 400, c.dim);
+            }
+            q.cut_top(6.0);
+        }
+    } else if tank_look && p.windows.len() >= 2 {
         let cols = q.cut_top(LIMIT * 2.0).columns(2, 10.0);
         let fills = [smooth_core::color::rgb(0xe88b6e), smooth_core::color::rgb(0x38bdf8)];
         for (idx, (w, cell)) in p.windows.iter().take(2).zip(cols).enumerate() {
@@ -966,7 +1008,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
-            let r = a.cut_top(plan_height(p, utc(st)));
+            let r = a.cut_top(plan_height(st, p, utc(st)));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         return;
