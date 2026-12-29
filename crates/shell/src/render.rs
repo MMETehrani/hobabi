@@ -40,6 +40,18 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if let Some(s) = val("style").and_then(|n| smooth_core::config::PanelStyle::ALL.iter().copied().find(|p| format!("{p:?}").eq_ignore_ascii_case(n))) {
+            st.cfg.look.set_style_everywhere(s);
+        }
+        if let Some(m) = val("mode") {
+            st.home_mode = match m {
+                "calendar" => HomeMode::Calendar,
+                "music" => HomeMode::Music,
+                "todo" => HomeMode::Reminders,
+                "tools" => HomeMode::Tools,
+                _ => HomeMode::Dashboard,
+            };
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -227,7 +239,79 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
+        "mail" => {
+            st.google_connected = true;
+            st.gmail_ready = true;
+            st.gmail = vec![
+                smooth_core::google::GmailMessage {
+                    id: "1".into(),
+                    from: "Sara Ahmadi".into(),
+                    subject: "Design review notes".into(),
+                    snippet: "Hey! Attached the updated prototypes for the new Look studio...".into(),
+                },
+                smooth_core::google::GmailMessage {
+                    id: "2".into(),
+                    from: "GitHub".into(),
+                    subject: "[MMETehrani/hobabi] New star & feedback".into(),
+                    snippet: "Someone opened a discussion about the Vinyl music player...".into(),
+                },
+                smooth_core::google::GmailMessage {
+                    id: "3".into(),
+                    from: "Linear".into(),
+                    subject: "Weekly digest: 4 issues shipped".into(),
+                    snippet: "Phone island, Gmail inbox, Bento & Deck themes completed...".into(),
+                },
+            ];
+            What::Widget(Island::Mail)
+        }
+        "phone" => {
+            st.phone = PhoneState {
+                device_name: "Galaxy S24 Ultra".into(),
+                connected: true,
+                battery: Some(82),
+                bluetooth: true,
+                screen_url: Some("ms-phone:remoting".into()),
+                screen_thumb: None,
+                calls_url: "ms-phone:calling".into(),
+                messages_url: "ms-phone:messages".into(),
+                photos_url: "ms-phone:photos".into(),
+                files_url: "ms-phone:filetransfer".into(),
+                open_url: "ms-phone:".into(),
+                settings_url: "ms-phone:settings?target=StartMenu".into(),
+                recent: vec![
+                    PhoneRecent {
+                        kind: smooth_core::phone::RecentKind::Message,
+                        title: "Maya".into(),
+                        sub: "Are we still on for lunch at 12:30?".into(),
+                        tip: String::new(),
+                        url: "ms-phone:messages".into(),
+                        round: true,
+                        thumb: None,
+                    },
+                    PhoneRecent {
+                        kind: smooth_core::phone::RecentKind::Call,
+                        title: "Reza".into(),
+                        sub: "Mobile · 10:15".into(),
+                        tip: String::new(),
+                        url: "ms-phone:calling".into(),
+                        round: true,
+                        thumb: None,
+                    },
+                    PhoneRecent {
+                        kind: smooth_core::phone::RecentKind::Photo,
+                        title: "IMG_4821.jpg".into(),
+                        sub: "Today".into(),
+                        tip: String::new(),
+                        url: "ms-phone:photos".into(),
+                        round: false,
+                        thumb: None,
+                    },
+                ],
+            };
+            What::Widget(Island::Phone)
+        }
         "quick" => What::Quick(Quick::Main),
+        "look" => What::Quick(Quick::Look),
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),

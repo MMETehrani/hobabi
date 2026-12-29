@@ -141,6 +141,26 @@ fn detail(st: &State, i: Island) -> String {
                 format!("{} {}", st.notes.len(), tr("Notifications"))
             }
         }
+        Island::Mail => {
+            if !st.google_connected {
+                tr("Connect Gmail").into()
+            } else if st.gmail.is_empty() {
+                tr("All caught up").into()
+            } else {
+                format!("{} {}", st.gmail.len(), tr("Mail"))
+            }
+        }
+        Island::Phone => {
+            if st.phone.connected {
+                let name = if st.phone.device_name.is_empty() { tr("Phone") } else { st.phone.device_name.as_str() };
+                match st.phone.battery {
+                    Some(b) => format!("{name} · {}", smooth_core::i18n::percent(b)),
+                    None => name.into(),
+                }
+            } else {
+                tr("Your phone").into()
+            }
+        }
         _ => String::new(),
     }
 }
@@ -196,6 +216,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Mail => w("Mail"),
+        Island::Phone => w("Phone"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Downloads => Some((super::settings::island_name(i).into(), Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Apps | Island::Tray | Island::Call => None,
@@ -672,6 +694,34 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             f.gap(5.0);
             return;
+        }
+        Island::Mail => {
+            if st.gmail.is_empty() {
+                f.x = (f.h - 20.0) / 2.0;
+                f.add(20.0, |ui, r| ui.p.icon(g::MAIL, r, 15.0, if st.google_connected { c.text } else { c.dim }));
+                f.x += (f.h - 20.0) / 2.0;
+                return;
+            }
+            f.icon(g::MAIL, 15.0, c.accent);
+            f.gap(6.0);
+            f.text(&st.gmail.len().to_string(), 13.0, 700, c.text);
+        }
+        Island::Phone => {
+            if !st.phone.connected {
+                f.x = (f.h - 20.0) / 2.0;
+                f.add(20.0, |ui, r| ui.p.icon(g::MOBILE, r, 15.0, c.dim));
+                f.x += (f.h - 20.0) / 2.0;
+                return;
+            }
+            f.add(18.0, |ui, r| {
+                ui.p.icon(g::MOBILE, r, 15.0, c.text);
+                ui.p.circle(r.right() - 2.0, r.y + 12.0, 3.0, c.good);
+            });
+            if let Some(pct) = st.phone.battery {
+                f.gap(5.0);
+                let col = if pct <= 15 { c.bad } else { c.text };
+                f.sized(&smooth_core::i18n::percent(pct), "88%", 12.5, 600, col);
+            }
         }
         Island::ShowDesktop => {
             f.gap(2.0);

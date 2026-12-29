@@ -94,12 +94,16 @@ pub fn tabs(st: &State) -> Vec<(String, char, StartTab)> {
     out
 }
 
+fn poster_start(st: &State) -> bool {
+    matches!(
+        st.cfg.look.style_for(smooth_core::config::LookPanel::Start),
+        smooth_core::config::PanelStyle::Poster | smooth_core::config::PanelStyle::Pebbles | smooth_core::config::PanelStyle::Bento | smooth_core::config::PanelStyle::Deck
+    )
+}
+
 fn header_h(st: &State) -> f32 {
-    if st.cfg.search.library_tab {
-        SEARCH_H + 10.0 + NAV_H
-    } else {
-        SEARCH_H
-    }
+    let hero = if poster_start(st) { 108.0 + 10.0 } else { 0.0 };
+    hero + if st.cfg.search.library_tab { SEARCH_H + 10.0 + NAV_H } else { SEARCH_H }
 }
 
 /// Whether two app identifiers refer to the same app (case-insensitive ID or resolved executable target).
@@ -345,6 +349,32 @@ pub fn draw(ui: &mut Ui) {
 /// and native `ui.segments` `Pinned | Library` switcher.
 fn draw_header(ui: &mut Ui, mut r: Rect) {
     let (st, c) = (ui.st, ui.c);
+    if poster_start(st) {
+        // Sky-Blue Poster Hero Banner (Clock + Date + Quick Power icons) for Poster/Pebbles/Bento/Deck Start Looks!
+        let banner = r.cut_top(108.0);
+        r.cut_top(10.0);
+        let sky = smooth_core::color::rgb(0x4cc3ff);
+        let ink = smooth_core::color::rgb(0x0d1520);
+        ui.p.fill(banner, 20.0, sky);
+        let mut bi = banner.inset(20.0, 12.0);
+        let mut top_r = bi.cut_top(58.0);
+        for (gl, lbl, act) in [
+            (g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+            (g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+            (g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+            (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+        ] {
+            let b = top_r.cut_right(30.0).center(28.0, 28.0);
+            ui.p.icon(gl, b, 15.5, ink.alpha(0.85));
+            ui.spot(b, lbl, 14.0, act).tip = Some(lbl.into());
+            top_r.cut_right(4.0);
+        }
+        let time = st.clock(smooth_core::date::minutes(st.now));
+        ui.text(&time, top_r, 44.0, 800, ink);
+        let today = st.today();
+        let date_str = if st.cfg.general.calendar.is_jalali() { smooth_core::i18n::jalali_long_date(today) } else { smooth_core::i18n::capital(&smooth_core::i18n::long_date(today)) };
+        ui.text(&date_str, bi, 13.5, 600, ink.alpha(0.80));
+    }
     let mut search_row = r.cut_top(SEARCH_H);
     if st.phone.connected {
         let btn_r = search_row.cut_right(SEARCH_H);
@@ -677,6 +707,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
             ui.out.ring = Some((q, 13.0));
+            ui.p.fill(rect(q.x + 2.0, q.y + 8.0, 3.0, q.h - 16.0), 1.5, c.accent);
         }
         let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
         s.role = Role::Radio(i == st.selected);
@@ -730,7 +761,14 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.center(&h.sub, side.cut_top(18.0), 11.5, 400, c.dim);
     }
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    let open_r = side.cut_top(38.0);
+    ui.p.fill(open_r, 12.0, smooth_core::color::rgb(0xf8fafc));
+    let mut oi = open_r.inset(12.0, 0.0);
+    ui.p.icon(g::WINDOW, oi.cut_left(20.0), 14.0, smooth_core::color::rgb(0x111216));
+    oi.cut_left(6.0);
+    ui.right("↵", oi.cut_right(18.0), 13.0, 700, smooth_core::color::rgb(0x111216).alpha(0.6));
+    ui.text(tr("Open"), oi, 13.0, 700, smooth_core::color::rgb(0x111216));
+    ui.spot(open_r, tr("Open"), 12.0, Act::Result(st.selected));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

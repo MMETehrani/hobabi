@@ -8,7 +8,16 @@ use serde_json::{json, Value};
 
 pub const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
-pub const SCOPES: &str = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/tasks";
+pub const SCOPES: &str =
+    "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/gmail.readonly";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GmailMessage {
+    pub id: String,
+    pub from: String,
+    pub subject: String,
+    pub snippet: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoogleTaskList {
@@ -325,6 +334,49 @@ pub fn build_task_json(title: &str, done: bool, due: Option<Date>) -> String {
     obj.to_string()
 }
 
+/// Parse `users.messages.list` JSON into message IDs.
+pub fn parse_gmail_list(raw: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else { return vec![] };
+    let Some(items) = v.get("messages").and_then(Value::as_array) else { return vec![] };
+    items.iter().filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_string)).collect()
+}
+
+fn clean_sender(raw: &str) -> String {
+    let s = raw.trim();
+    if let Some((name, _)) = s.split_once('<') {
+        let n = name.trim().trim_matches('"').trim();
+        if !n.is_empty() {
+            return n.to_string();
+        }
+    }
+    s.trim_matches(['<', '>', '"']).to_string()
+}
+
+fn unescape_snippet(s: &str) -> String {
+    s.replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+}
+
+/// Parse a `users.messages.get?format=metadata` JSON response into a `GmailMessage`.
+pub fn parse_gmail_message(raw: &str) -> Option<GmailMessage> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let id = v.get("id").and_then(Value::as_str)?.to_string();
+    let snippet = unescape_snippet(v.get("snippet").and_then(Value::as_str).unwrap_or(""));
+    let mut from = String::new();
+    let mut subject = String::new();
+    if let Some(headers) = v.pointer("/payload/headers").and_then(Value::as_array) {
+        for h in headers {
+            let name = h.get("name").and_then(Value::as_str).unwrap_or("");
+            let val = h.get("value").and_then(Value::as_str).unwrap_or("");
+            if name.eq_ignore_ascii_case("From") {
+                from = clean_sender(val);
+            } else if name.eq_ignore_ascii_case("Subject") {
+                subject = val.trim().to_string();
+            }
+        }
+    }
+    Some(GmailMessage { id, from, subject, snippet })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,5 +431,28 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         assert_eq!((tasks[0].title.as_str(), tasks[0].done, tasks[0].notes.as_str(), tasks[0].due, tasks[0].list_id.as_str()), ("خرید کتاب", false, "نسخه چاپی", Some(Date::new(2026, 12, 27)), "L2"));
         assert_eq!((tasks[1].title.as_str(), tasks[1].done), ("ارسال ایمیل", true));
+    }
+
+    #[test]
+    fn parses_gmail_list_and_message_headers() {
+        let list_json = r#"{"messages":[{"id":"m1","threadId":"t1"},{"id":"m2","threadId":"t2"}]}"#;
+        assert_eq!(parse_gmail_list(list_json), vec!["m1".to_string(), "m2".to_string()]);
+        assert!(parse_gmail_list("{}").is_empty());
+
+        let msg_json = r#"{
+            "id": "m1",
+            "snippet": "Let&#39;s meet at 5 &amp; review the &quot;draft&quot;",
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "\"Sara Ahmadi\" <sara@example.com>"},
+                    {"name": "Subject", "value": "Design review"}
+                ]
+            }
+        }"#;
+        let m = parse_gmail_message(msg_json).unwrap();
+        assert_eq!(m.id, "m1");
+        assert_eq!(m.from, "Sara Ahmadi");
+        assert_eq!(m.subject, "Design review");
+        assert_eq!(m.snippet, "Let's meet at 5 & review the \"draft\"");
     }
 }

@@ -194,7 +194,7 @@ impl App {
             }
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
-                self.slide(&s, r, thick, x);
+                self.slide(&s, r, thick, x, y);
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
@@ -467,7 +467,7 @@ impl App {
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
-                self.slide(s, r, thick, x);
+                self.slide(s, r, thick, x, y);
                 Grab::Slide(s.clone(), r, thick)
             }
             (Act::Field(f), Button::Left) => {
@@ -606,8 +606,14 @@ impl App {
         }
     }
 
-    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
-        let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
+    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32, y: f32) {
+        let v = if r.h > r.w * 1.4 {
+            (r.bottom() - y) / r.h.max(1.0)
+        } else if thick && r.w > r.h * 1.4 {
+            (x - r.x - r.h / 2.0) / (r.w - r.h)
+        } else {
+            (x - r.x) / r.w.max(1.0)
+        };
         self.slide_to(s, v.clamp(0.0, 1.0));
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {

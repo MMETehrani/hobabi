@@ -79,6 +79,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Mail => {
+                let h = if !st.google_connected || !st.gmail_ready || st.gmail.is_empty() { 276.0 } else { (PAD * 2.0 + 38.0 + st.gmail.len() as f32 * 76.0).clamp(240.0, 492.0) };
+                (396.0, h.min(max))
+            }
+            Island::Phone => {
+                let recent_h = if !st.phone.connected || st.phone.recent.is_empty() { 120.0 } else { (st.phone.recent.len() as f32 * 72.0).clamp(112.0, 224.0) };
+                (368.0, (PAD * 2.0 + 34.0 + 148.0 + 12.0 + 28.0 + recent_h + 10.0 + 34.0).min(max))
+            }
             Island::Downloads => (348.0, 126.0),
             Island::Call => {
                 let mics = st.sound.mic_devices.len().clamp(1, 3) as f32;
@@ -248,6 +256,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
+        Island::Mail => mail(ui, a),
+        Island::Phone => phone_panel(ui, a),
         Island::Downloads => {
             let Some((d, _)) = &st.download else {
                 ui.empty(a, g::DOWNLOAD, tr("Downloads"), "");
@@ -603,31 +613,78 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     if p.name != p.maker {
         ui.text(&p.maker, h, 12.0, 400, c.faint);
     }
-    for w in &p.windows {
-        let mut l = q.cut_top(LIMIT);
-        let w = w.current(now);
-        let v = w.used / 100.0;
-        let shown = st.cfg.ai.shown(v);
-        let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
-        let left = w.resets_at - now;
-        let when = match left {
-            _ if w.resets_at == 0 => String::new(),
-            1.. => tr("resets in {}").replace("{}", &span(left)),
-            _ => tr("just reset").into(),
-        };
-        let long = ui.p.measure(&when, 12.0, 400) + 6.0;
-        ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
-        ui.text(&window_name(&w), t, 13.0, 400, c.dim);
-        let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
-        ui.p.fill(bar, 3.5, load_track(&c, v));
-        if shown > 0.0 {
-            ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, load_color(&c, v));
+    let tank_look = matches!(
+        st.cfg.look.style_for(smooth_core::config::LookPanel::Ai),
+        smooth_core::config::PanelStyle::Pebbles | smooth_core::config::PanelStyle::Poster | smooth_core::config::PanelStyle::Bento | smooth_core::config::PanelStyle::Deck
+    );
+    if tank_look && p.windows.len() >= 2 {
+        let cols = q.cut_top(LIMIT * 2.0).columns(2, 10.0);
+        let fills = [smooth_core::color::rgb(0xe88b6e), smooth_core::color::rgb(0x38bdf8)];
+        for (idx, (w, cell)) in p.windows.iter().take(2).zip(cols).enumerate() {
+            let w = w.current(now);
+            let v = w.used / 100.0;
+            let shown = st.cfg.ai.shown(v).clamp(0.0, 1.0);
+            let mut ci = cell.inset(2.0, 4.0);
+            // Vertical Battery Tank on the left (cap + dark shell + bottom-up liquid fill!)
+            let tank_area = ci.cut_left(44.0);
+            let cap = rect(tank_area.cx() - 8.0, tank_area.y + 2.0, 16.0, 4.0);
+            let body = rect(tank_area.cx() - 18.0, cap.bottom() + 2.0, 36.0, (tank_area.h - 10.0).max(40.0));
+            ui.p.fill(cap, 2.0, c.track);
+            ui.p.fill(body, 9.0, c.track);
+            let fh = (body.h * shown).max(if shown > 0.0 { 10.0 } else { 0.0 });
+            if fh > 0.0 {
+                ui.p.fill(rect(body.x, body.bottom() - fh, body.w, fh), 9.0, fills[idx % fills.len()]);
+            }
+            ci.cut_left(10.0);
+            ui.text(&percent(shown), ci.cut_top(24.0), 19.0, 700, c.text);
+            ui.text(&window_name(&w), ci.cut_top(16.0), 12.0, 600, c.dim);
+            let left = w.resets_at - now;
+            if w.resets_at != 0 {
+                let when = if left > 0 { tr("resets in {}").replace("{}", &span(left)) } else { tr("just reset").into() };
+                ui.text(&when, ci.cut_top(15.0), 10.5, 400, c.faint);
+            }
         }
-        // Where an even pace would be by now.
-        if let Some(g) = w.gone(now) {
-            let x = bar.x + bar.w * st.cfg.ai.shown(g);
-            ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
+        for w in p.windows.iter().skip(2) {
+            let mut l = q.cut_top(LIMIT);
+            let w = w.current(now);
+            let v = w.used / 100.0;
+            let shown = st.cfg.ai.shown(v);
+            let mut t = l.cut_top(20.0);
+            ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+            ui.text(&window_name(&w), t, 13.0, 400, c.dim);
+            let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
+            ui.p.fill(bar, 3.5, load_track(&c, v));
+            if shown > 0.0 {
+                ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, load_color(&c, v));
+            }
+        }
+    } else {
+        for w in &p.windows {
+            let mut l = q.cut_top(LIMIT);
+            let w = w.current(now);
+            let v = w.used / 100.0;
+            let shown = st.cfg.ai.shown(v);
+            let mut t = l.cut_top(20.0);
+            ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+            let left = w.resets_at - now;
+            let when = match left {
+                _ if w.resets_at == 0 => String::new(),
+                1.. => tr("resets in {}").replace("{}", &span(left)),
+                _ => tr("just reset").into(),
+            };
+            let long = ui.p.measure(&when, 12.0, 400) + 6.0;
+            ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
+            ui.text(&window_name(&w), t, 13.0, 400, c.dim);
+            let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
+            ui.p.fill(bar, 3.5, load_track(&c, v));
+            if shown > 0.0 {
+                ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, load_color(&c, v));
+            }
+            // Where an even pace would be by now.
+            if let Some(g) = w.gone(now) {
+                let x = bar.x + bar.w * st.cfg.ai.shown(g);
+                ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
+            }
         }
     }
     if let Some(t) = trouble(p, now) {
@@ -898,6 +955,14 @@ pub fn body(ui: &mut Ui, w: &What) {
         }
         return;
     }
+    if *w == What::Widget(Island::Mail) {
+        mail_body(ui, a);
+        return;
+    }
+    if *w == What::Widget(Island::Phone) {
+        phone_body(ui, a);
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -918,6 +983,219 @@ pub fn body(ui: &mut Ui, w: &What) {
             }
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
+        }
+    }
+}
+
+fn sender_color(name: &str) -> smooth_core::color::Color {
+    const SWATCHES: [u32; 6] = [0x4cc3ff, 0x7c8cff, 0x4ade80, 0xf59e0b, 0xf472b6, 0xee8561];
+    let h = name.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    smooth_core::color::rgb(SWATCHES[h % SWATCHES.len()])
+}
+
+fn mail(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut head = a.cut_top(30.0);
+    a.cut_top(8.0);
+    let open_btn = head.cut_right(30.0).center(28.0, 28.0);
+    ui.icon_button(open_btn, g::WINDOW, tr("Open Gmail"), Act::Url("https://mail.google.com/mail/u/0/#inbox".into())).tip = Some(tr("Open Gmail").into());
+    head.cut_right(4.0);
+    if st.google_connected {
+        let ref_btn = head.cut_right(30.0).center(28.0, 28.0);
+        ui.icon_button(ref_btn, g::REFRESH, tr("Sync now"), Act::GoogleSync).tip = Some(tr("Sync now").into());
+        head.cut_right(4.0);
+    }
+    let comp_lbl = tr("Compose");
+    let cw = (ui.p.measure(comp_lbl, 13.0, 600) + 52.0).clamp(96.0, 148.0);
+    ui.button(head.cut_right(cw).inset(0.0, 1.0), Some(g::ADD), comp_lbl, Kind::Quiet, Act::Url("https://mail.google.com/mail/u/0/#compose".into()));
+    let title_s = tr("Mail");
+    let tw = ui.p.measure(title_s, 16.0, 600) + 6.0;
+    ui.text(title_s, head.cut_left(tw), 16.0, 600, c.text);
+    if !st.gmail.is_empty() {
+        head.cut_left(6.0);
+        let cnt = st.gmail.len().to_string();
+        let bw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(24.0);
+        let br = head.cut_left(bw).center(bw, 20.0);
+        ui.p.fill(br, 10.0, c.accent.alpha(0.18));
+        ui.center(&cnt, br, 11.0, 600, c.accent);
+    }
+
+    if !st.google_connected {
+        ui.empty(rect(a.x, a.y, a.w, a.h - 44.0), g::MAIL, tr("Connect Gmail"), tr("Sign in with Google to see unread messages"));
+        let has_id = !st.cfg.feeds.google_client_id.trim().is_empty();
+        let (lbl, act) = if has_id { (tr("Connect"), Act::GoogleConnect) } else { (tr("Open settings"), Act::Open(What::Settings(Page::Feeds))) };
+        ui.button(a.cut_bottom(36.0), Some(g::MAIL), lbl, Kind::Primary, act);
+        return;
+    }
+    if !st.gmail_ready {
+        ui.empty(rect(a.x, a.y, a.w, a.h - 44.0), g::MAIL, tr("Connect Gmail"), tr("Sign in again to grant read-only Gmail access"));
+        ui.button(a.cut_bottom(36.0), Some(g::MAIL), tr("Reconnect"), Kind::Primary, Act::GoogleConnect);
+        return;
+    }
+    if st.gmail.is_empty() {
+        ui.empty(rect(a.x, a.y, a.w, a.h - 44.0), g::MAIL, tr("All caught up"), tr("No unread emails in your inbox"));
+        ui.button(a.cut_bottom(36.0), Some(g::WINDOW), tr("Open Gmail"), Kind::Normal, Act::Url("https://mail.google.com/mail/u/0/#inbox".into()));
+        return;
+    }
+    ui.out.body = Some((a, st.gmail.len() as f32 * 76.0));
+}
+
+fn mail_body(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let ink = smooth_core::color::rgb(0x111318);
+    for m in &st.gmail {
+        let card = a.cut_top(76.0).inset(0.0, 3.0);
+        ui.p.fill(card, 14.0, c.card);
+        let url = format!("https://mail.google.com/mail/u/0/#inbox/{}", m.id);
+        let label = if m.subject.is_empty() { &m.from } else { &m.subject };
+        ui.spot(card, label, 14.0, Act::Url(url));
+        let mut inner = card.inset(12.0, 9.0);
+        let av = inner.cut_left(36.0).center(34.0, 34.0);
+        let col = sender_color(&m.from);
+        ui.p.circle(av.cx(), av.cy(), 17.0, col);
+        let initial: String = m.from.chars().find(|ch| ch.is_alphanumeric()).unwrap_or('M').to_uppercase().collect();
+        ui.center(&initial, av, 14.0, 700, ink);
+        inner.cut_left(10.0);
+
+        let mut top = inner.cut_top(17.0);
+        let dot = top.cut_right(14.0);
+        ui.p.circle(dot.cx(), dot.cy(), 3.5, c.accent);
+        ui.text(if m.from.is_empty() { "Gmail" } else { &m.from }, top, 12.0, 600, c.dim);
+        let subj = if m.subject.is_empty() { tr("(No subject)") } else { m.subject.as_str() };
+        ui.text(subj, inner.cut_top(18.0), 13.0, 600, c.text);
+        ui.text(&m.snippet, inner, 11.5, 400, c.faint);
+    }
+}
+
+fn phone_panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let p = &st.phone;
+
+    // Header
+    let mut head = a.cut_top(28.0);
+    a.cut_top(6.0);
+    let set_btn = head.cut_right(28.0).center(26.0, 26.0);
+    ui.icon_button(set_btn, g::SETTINGS, tr("Phone Link settings"), Act::Url(p.settings_url.clone())).tip = Some(tr("Phone Link settings").into());
+    ui.text(tr("Your phone"), head, 16.0, 600, c.text);
+
+    // Hero device card with phone bezel + status + 3 quick action pills (Send / Screen / Calls)
+    let hero = a.cut_top(148.0);
+    ui.p.fill(hero, 18.0, c.card);
+    let mut hi = hero.inset(14.0, 14.0);
+
+    // Sleek dark phone bezel silhouette on the left
+    let bezel_area = hi.cut_left(68.0);
+    let bezel = bezel_area.center(64.0, 114.0);
+    ui.p.fill(bezel, 14.0, smooth_core::color::rgb(0x0c0d11));
+    ui.p.stroke(bezel, 14.0, 1.4, if p.connected { c.text.alpha(0.55) } else { c.dim.alpha(0.35) });
+    if let Some(bmp) = &p.screen_thumb {
+        ui.p.image(bmp, bezel.inset(3.0, 3.0), 11.0, 1.0);
+    } else {
+        // Subtle top speaker notch & ambient center indicator
+        ui.p.fill(rect(bezel.cx() - 9.0, bezel.y + 7.0, 18.0, 3.0), 1.5, c.text.alpha(0.35));
+        if let Some(pct) = p.battery {
+            let bcol = if pct <= 15 {
+                c.bad
+            } else if pct >= 80 {
+                c.good
+            } else {
+                c.accent
+            };
+            ui.p.ring(bezel.cx(), bezel.cy() + 2.0, 16.0, 2.8, pct as f32 / 100.0, bcol, c.track);
+            ui.center(&format!("{pct}%"), rect(bezel.x, bezel.cy() - 8.0, bezel.w, 20.0), 10.5, 700, c.text);
+        } else {
+            ui.p.icon(g::MOBILE, bezel, 20.0, if p.connected { c.accent } else { c.faint });
+        }
+    }
+    let bezel_url = p.screen_url.clone().unwrap_or_else(|| p.open_url.clone());
+    ui.spot(bezel, tr("Phone screen"), 14.0, Act::Url(bezel_url));
+
+    hi.cut_left(14.0);
+    let dev_name = if p.device_name.is_empty() { tr("Phone") } else { p.device_name.as_str() };
+    ui.text(dev_name, hi.cut_top(22.0), 15.5, 700, c.text);
+    let mut stat = hi.cut_top(20.0);
+    let dot_r = stat.cut_left(12.0);
+    ui.p.circle(dot_r.cx(), dot_r.cy(), 4.0, if p.connected { c.good } else { c.faint });
+    stat.cut_left(4.0);
+    let status_txt = if p.connected {
+        match p.battery {
+            Some(b) => format!("{} · {}", tr("Connected"), smooth_core::i18n::percent(b)),
+            None => tr("Connected").to_string(),
+        }
+    } else {
+        tr("Not connected").to_string()
+    };
+    ui.text(&status_txt, stat, 12.0, 500, if p.connected { c.dim } else { c.faint });
+
+    hi.cut_top(14.0);
+    let pills = hi.cut_top(58.0).columns(3, 8.0);
+    let screen_url = p.screen_url.clone().unwrap_or_else(|| p.open_url.clone());
+    let quick_actions = [(g::SHARE, tr("Send"), p.files_url.clone()), (g::CAST, tr("Screen"), screen_url), (g::PHONE, tr("Calls"), p.calls_url.clone())];
+    for (r, (icon, lbl, url)) in pills.into_iter().zip(quick_actions) {
+        ui.p.fill(r, 14.0, c.raised);
+        ui.p.icon(icon, rect(r.x, r.y + 8.0, r.w, 22.0), 16.0, c.text);
+        ui.center(lbl, rect(r.x + 2.0, r.bottom() - 22.0, r.w - 4.0, 16.0), 11.0, 500, c.dim);
+        ui.spot(r, lbl, 14.0, Act::Url(url));
+    }
+
+    // Footer button pinned at bottom
+    let foot = a.cut_bottom(34.0);
+    a.cut_bottom(10.0);
+    ui.button(foot, Some(g::MOBILE), tr("Open Phone Link"), Kind::Normal, Act::Url(p.open_url.clone()));
+
+    a.cut_top(12.0);
+    let mut sub = a.cut_top(28.0);
+    let msg_lbl = tr("Messages");
+    let mw = (ui.p.measure(msg_lbl, 13.0, 600) + 28.0).clamp(76.0, 116.0);
+    ui.button(sub.cut_right(mw), None, msg_lbl, Kind::Quiet, Act::Url(p.messages_url.clone()));
+    sub.cut_right(4.0);
+    let pho_lbl = tr("Photos");
+    let pw = (ui.p.measure(pho_lbl, 13.0, 600) + 28.0).clamp(68.0, 108.0);
+    ui.button(sub.cut_right(pw), None, pho_lbl, Kind::Quiet, Act::Url(p.photos_url.clone()));
+    ui.text(tr("Recent activity"), sub, 12.5, 600, c.dim);
+    a.cut_top(4.0);
+
+    if !p.connected {
+        ui.empty(a, g::MOBILE, tr("Phone Link is not connected"), tr("Open Phone Link to connect your phone"));
+        return;
+    }
+    if p.recent.is_empty() {
+        ui.empty(a, g::MESSAGE, tr("No recent activity"), tr("Open Phone Link to see recent calls, messages and photos"));
+        return;
+    }
+    ui.out.body = Some((a, p.recent.len() as f32 * 72.0));
+}
+
+fn phone_body(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for item in &st.phone.recent {
+        let card = a.cut_top(72.0).inset(0.0, 3.0);
+        ui.p.fill(card, 14.0, c.card);
+        let sp = ui.spot(card, &item.title, 14.0, Act::Url(item.url.clone()));
+        if !item.tip.is_empty() {
+            sp.tip = Some(item.tip.clone());
+        }
+        let mut inner = card.inset(12.0, 10.0);
+        let av = inner.cut_left(38.0).center(36.0, 36.0);
+        let (gl, tint, kind_lbl) = match item.kind {
+            smooth_core::phone::RecentKind::Message => (g::MESSAGE, smooth_core::color::rgb(0x25d366), tr("Messages")),
+            smooth_core::phone::RecentKind::Call => (g::PHONE, smooth_core::color::rgb(0x4cc3ff), tr("Calls")),
+            smooth_core::phone::RecentKind::Photo => (g::PICTURE, smooth_core::color::rgb(0xf59e0b), tr("Photos")),
+            smooth_core::phone::RecentKind::Other => (g::MOBILE, c.accent, tr("Phone")),
+        };
+        if let Some(bmp) = &item.thumb {
+            ui.p.image(bmp, av, if item.round { 18.0 } else { 10.0 }, 1.0);
+        } else {
+            ui.p.fill(av, if item.round { 18.0 } else { 10.0 }, tint.alpha(0.22));
+            ui.p.icon(gl, av, 16.0, tint);
+        }
+        inner.cut_left(10.0);
+        let mut top = inner.cut_top(20.0);
+        let kw = ui.p.measure(kind_lbl, 11.0, 400) + 6.0;
+        ui.right(kind_lbl, top.cut_right(kw), 11.0, 400, c.faint);
+        ui.text(&item.title, top, 13.0, 600, c.text);
+        if !item.sub.is_empty() {
+            ui.text(&item.sub, inner, 12.0, 400, c.dim);
         }
     }
 }

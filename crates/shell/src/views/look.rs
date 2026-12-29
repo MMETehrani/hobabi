@@ -33,6 +33,8 @@ pub fn tokens(c: &Palette, style: PanelStyle) -> ThemeTokens {
         }
         PanelStyle::Glow => ThemeTokens { style, card: c.card, radius: 20.0, accent: rgb(0xa78bfa), secondary: rgb(0x38bdf8), on_accent: rgb(0x0b1220), segmented: false, hairline: false },
         PanelStyle::Poster => ThemeTokens { style, card: c.card, radius: 16.0, accent: rgb(0xfacc15), secondary: rgb(0xf8fafc), on_accent: rgb(0x111216), segmented: false, hairline: false },
+        PanelStyle::Deck => ThemeTokens { style, card: c.card, radius: 18.0, accent: rgb(0xc084fc), secondary: rgb(0x4ade80), on_accent: rgb(0x0b1220), segmented: false, hairline: false },
+        PanelStyle::Bento => ThemeTokens { style, card: c.card, radius: 18.0, accent: rgb(0xd4f258), secondary: rgb(0x38bdf8), on_accent: rgb(0x14170a), segmented: false, hairline: false },
     }
 }
 
@@ -120,7 +122,7 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
 
     // Indicator dots
     let dots_row = inner.cut_top(12.0);
-    let total_w = 6.0 * 14.0 + 14.0;
+    let total_w = PanelStyle::ALL.len() as f32 * 13.0 + 13.0;
     let mut dx = dots_row.cx() - total_w * 0.5;
     for s in PanelStyle::ALL {
         let on = s == style;
@@ -350,6 +352,78 @@ fn draw_mini_preview(ui: &mut Ui, r: Rect, style: PanelStyle) {
                 }
                 a.cut_top(4.0);
             }
+        }
+        PanelStyle::Deck => {
+            let mut left = a.cut_left(44.0);
+            a.cut_left(6.0);
+            let sl = left.cut_top(142.0).columns(2, 4.0);
+            for (b, gl, frac) in [(sl[0], g::VOLUME[3], 0.62), (sl[1], g::SUN, 0.80)] {
+                ui.p.fill(b, 9.0, tile);
+                let fh = b.h * frac;
+                ui.p.fill(rect(b.x, b.bottom() - fh, b.w, fh), 9.0, text);
+                ui.p.icon(gl, rect(b.x, b.bottom() - 16.0, b.w, 12.0), 8.0, bg);
+            }
+            let mut h = a.cut_top(13.0);
+            ui.text("82%", h.cut_left(30.0), 9.0, 700, text);
+            a.cut_top(4.0);
+            let top = a.cut_top(26.0).columns(2, 4.0);
+            for (b, gl) in [(top[0], g::WIFI[4]), (top[1], g::BLUETOOTH)] {
+                ui.p.fill(b, 8.0, tile);
+                ui.p.circle(b.x + 11.0, b.cy(), 6.5, rgb(0x38bdf8));
+                ui.p.icon(gl, rect(b.x + 5.0, b.y, 12.0, b.h), 7.5, rgb(0x0b1220));
+            }
+            a.cut_top(5.0);
+            let grid_ic = [[g::GLOBE, g::LEAF, g::NIGHT, g::FOCUS], [g::WIFI[4], g::SHIELD, g::SCREEN, g::CAST], [g::PICTURE, g::CAMERA, g::BRUSH, g::ACCESS]];
+            for (ri, row_ic) in grid_ic.into_iter().enumerate() {
+                let row = a.cut_top(28.0).columns(4, 3.0);
+                for (ci, (b, gl)) in row.into_iter().zip(row_ic).enumerate() {
+                    let fill_c = match (ri, ci) {
+                        (0, 2) => rgb(0xc084fc),
+                        (1, 1) => rgb(0x4ade80),
+                        _ => tile,
+                    };
+                    let fg = if fill_c == tile { dim } else { rgb(0x0b1220) };
+                    ui.p.fill(b, 7.0, fill_c);
+                    ui.p.icon(gl, b, 9.0, fg);
+                }
+                a.cut_top(4.0);
+            }
+        }
+        PanelStyle::Bento => {
+            let lime = rgb(0xd4f258);
+            let ink = rgb(0x14170a);
+            let mut h = a.cut_top(13.0);
+            ui.text("82%", h.cut_left(30.0), 9.0, 700, text);
+            a.cut_top(4.0);
+            let top = a.cut_top(62.0).columns(2, 5.0);
+            ui.p.fill(top[0], 12.0, lime);
+            ui.p.icon(g::WIFI[4], rect(top[0].x + 6.0, top[0].y + 6.0, 14.0, 14.0), 10.0, ink);
+            ui.text("Studio", rect(top[0].x + 7.0, top[0].bottom() - 16.0, top[0].w - 14.0, 12.0), 8.5, 700, ink);
+            let mut rcol = top[1];
+            let bt_r = rcol.cut_top(28.0);
+            ui.p.fill(bt_r, 9.0, tile);
+            ui.p.circle(bt_r.x + 12.0, bt_r.cy(), 7.0, lime);
+            ui.p.icon(g::BLUETOOTH, rect(bt_r.x + 5.0, bt_r.y, 14.0, bt_r.h), 8.0, ink);
+            rcol.cut_top(5.0);
+            ui.p.fill(rcol, 9.0, lime);
+            ui.text("Night", rect(rcol.x + 7.0, rcol.cy() - 5.0, rcol.w - 14.0, 12.0), 8.0, 700, ink);
+            a.cut_top(5.0);
+            let mid = a.cut_top(26.0).columns(2, 5.0);
+            ui.p.fill(mid[0], 9.0, lime);
+            ui.text("VPN", rect(mid[0].x + 7.0, mid[0].cy() - 5.0, mid[0].w - 14.0, 12.0), 8.0, 700, ink);
+            let pair = mid[1].columns(2, 4.0);
+            ui.p.fill(pair[0], 7.0, tile);
+            ui.p.fill(pair[1], 7.0, tile);
+            a.cut_top(5.0);
+            let row = a.cut_top(22.0).columns(4, 4.0);
+            for (b, gl) in row.into_iter().zip([g::FOCUS, g::SCREEN, g::PICTURE, g::ACCESS]) {
+                ui.p.fill(b, 7.0, tile);
+                ui.p.icon(gl, b, 9.0, dim);
+            }
+            a.cut_top(6.0);
+            let s = a.cut_top(16.0);
+            ui.p.fill(s, 7.0, tile);
+            ui.p.fill(rect(s.x, s.y, s.w * 0.65, s.h), 7.0, text);
         }
         PanelStyle::Poster => {
             let yellow = rgb(0xfacc15);

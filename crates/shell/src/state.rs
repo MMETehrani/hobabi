@@ -6,7 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
-use smooth_core::google::{GoogleTask, GoogleTaskList};
+use smooth_core::google::{GmailMessage, GoogleTask, GoogleTaskList};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -544,6 +544,8 @@ pub struct State {
     pub google_events: Vec<Event>,
     pub google_lists: Vec<GoogleTaskList>,
     pub google_tasks: Vec<GoogleTask>,
+    pub gmail: Vec<GmailMessage>,
+    pub gmail_ready: bool,
     pub google_connected: bool,
     pub google_list: Option<String>,
     pub todo_show_done: bool,
@@ -741,6 +743,8 @@ impl State {
             google_events: vec![],
             google_lists: vec![],
             google_tasks: vec![],
+            gmail: vec![],
+            gmail_ready: false,
             google_connected: false,
             google_list: None,
             todo_show_done: false,

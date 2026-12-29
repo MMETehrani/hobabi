@@ -53,10 +53,11 @@ fn brightness_never_controls_a_different_screen() {
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
+    let style = st.cfg.look.style_for(LookPanel::Quick);
+    let w = if q == Quick::Main && style == PanelStyle::Deck { 504.0 } else { W };
     let h = match q {
         Quick::Look => super::look::H,
         Quick::Main => {
-            let style = st.cfg.look.style_for(LookPanel::Quick);
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             let tray_h = if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 };
@@ -67,6 +68,8 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
                 PanelStyle::Ink => 58.0 + 144.0 + sliders * 34.0 + 12.0 + 44.0,
                 PanelStyle::Glow => 126.0 + 10.0 + 2.0 * 52.0 + 8.0 + 216.0 + 10.0 + 40.0,
                 PanelStyle::Poster => sliders * 72.0 + 10.0 + 2.0 * 50.0 + 8.0 + 216.0 + 10.0 + 40.0,
+                PanelStyle::Deck => 340.0,
+                PanelStyle::Bento => 28.0 + 132.0 + 8.0 + 60.0 + 8.0 + 138.0 + sliders * 48.0 + 10.0 + 40.0,
             };
             PAD * 2.0 + core + tray_h
         }
@@ -75,7 +78,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
-    (W, h.min(ctx.h - 24.0))
+    (w.min(ctx.w - 24.0), h.min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui, q: Quick) {
@@ -166,6 +169,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
         PanelStyle::Ink => main_ink(ui, &mut a),
         PanelStyle::Glow => main_glow(ui, &mut a),
         PanelStyle::Poster => main_poster(ui, &mut a),
+        PanelStyle::Deck => {
+            main_deck(ui, &mut a);
+            draw_tray_section(ui, &mut a);
+            return;
+        }
+        PanelStyle::Bento => main_bento(ui, &mut a),
     }
     draw_tray_section(ui, &mut a);
     draw_footer(ui, a.cut_top(40.0));
@@ -583,6 +592,202 @@ fn main_poster(ui: &mut Ui, a: &mut Rect) {
     a.cut_top(10.0);
     shortcuts(ui, a.cut_top(216.0));
     a.cut_top(10.0);
+}
+
+/// 7. Deck — Wide landscape layout: two tall vertical sliders on left + Wi-Fi/BT + 3×4 neon-active grid on right.
+fn main_deck(ui: &mut Ui, a: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut area = a.cut_top(336.0);
+    let mut left = area.cut_left(112.0);
+    ui.stagger(left, 0);
+    area.cut_left(12.0);
+    let mut right = area;
+    ui.stagger(right, 1);
+
+    // Left: two tall vertical sliders (Volume + Brightness) + Sound/Power pills underneath
+    let bot_btns = left.cut_bottom(42.0).columns(2, 8.0);
+    left.cut_bottom(8.0);
+    ui.p.fill(bot_btns[0], 14.0, c.card);
+    ui.p.icon(g::HEADPHONES, bot_btns[0], 16.0, c.text);
+    ui.spot(bot_btns[0], tr("Sound"), 14.0, Act::Open(What::Quick(Quick::Sound)));
+    ui.p.fill(bot_btns[1], 14.0, c.card);
+    ui.p.icon(g::SPEED, bot_btns[1], 16.0, c.text);
+    ui.spot(bot_btns[1], tr("Power"), 14.0, Act::Open(What::Quick(Quick::Power)));
+
+    let sl_cols = left.columns(2, 8.0);
+    let fill_col = if c.dark { rgb(0xf4f4f6) } else { rgb(0x181920) };
+    let on_fill = if c.dark { rgb(0x111216) } else { rgb(0xffffff) };
+    let draw_v_slider = |ui: &mut Ui, r: Rect, v: f32, gl: char, lbl: &str, slide: Slide| {
+        let v = v.clamp(0.0, 1.0);
+        ui.p.fill(r, 18.0, c.card);
+        let fh = (r.h * v).max(if v > 0.0 { 38.0 } else { 0.0 });
+        if fh > 0.0 {
+            ui.p.fill(rect(r.x, r.bottom() - fh, r.w, fh), 18.0, fill_col);
+        }
+        let num = format!("{}", (v * 100.0).round() as u32);
+        let top_covered = fh >= r.h - 26.0;
+        ui.center(&num, rect(r.x, r.y + 8.0, r.w, 18.0), 12.0, 700, if top_covered { on_fill } else { c.dim });
+        ui.p.icon(gl, rect(r.x, r.bottom() - 34.0, r.w, 26.0), 16.0, if fh >= 34.0 { on_fill } else { c.text });
+        let s = ui.spot(r, lbl, 18.0, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.value = v;
+        s.glow = None;
+    };
+    draw_v_slider(ui, sl_cols[0], if st.sound.muted { 0.0 } else { st.sound.volume }, volume_glyph(st), tr("Volume"), Slide::Volume);
+    if let Some(s) = brightness(st, ui.ctx) {
+        draw_v_slider(ui, sl_cols[1], s.level, g::SUN, tr("Brightness"), Slide::Brightness(s.monitor));
+    } else {
+        let pct = st.battery.as_ref().map_or(1.0, |b| b.percent as f32 / 100.0);
+        draw_v_slider(ui, sl_cols[1], pct, g::SPEED, tr("Power"), Slide::Volume);
+    }
+
+    // Right: top battery bar + 2-col Wi-Fi & BT + 3x4 grid with vibrant neon active states + footer
+    let mut top = right.cut_top(22.0);
+    if let Some(b) = &st.battery {
+        ui.text(&smooth_core::i18n::percent(b.percent), top.cut_left(58.0), 15.0, 700, c.text);
+        ui.p.icon(battery_glyph(b), top.cut_right(26.0), 17.0, c.text);
+        let status = if b.charging { tr("Charging") } else { tr("On battery") };
+        let sw = ui.p.measure(status, 11.5, 400) + 10.0;
+        ui.text(status, top.cut_right(sw), 11.5, 400, c.dim);
+    } else {
+        ui.text(smooth_core::APP, top, 13.0, 600, c.dim);
+    }
+    right.cut_top(6.0);
+
+    let net_row = right.cut_top(52.0).columns(2, 8.0);
+    let (w_gl, w_title, w_sub, w_on, w_act, w_more) = wifi_info(st);
+    wide(ui, net_row[0], w_gl, w_title, &w_sub, w_on, w_act, w_more);
+    let (b_sub, b_on, b_act, b_more) = bt_info(st);
+    wide(ui, net_row[1], g::BLUETOOTH, "Bluetooth", &b_sub, b_on, b_act, b_more);
+    right.cut_top(8.0);
+
+    shortcuts(ui, right.cut_top(204.0));
+    right.cut_top(6.0);
+    draw_footer(ui, right.cut_top(38.0));
+}
+
+/// 8. Bento — Asymmetric bold lime blocks: 2x2 Wi-Fi hero, Bluetooth + wide Night/Focus lime pills, grid + sliders.
+fn main_bento(ui: &mut Ui, a: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let lime = rgb(0xd4f258);
+    let ink = rgb(0x14170a);
+
+    let mut top = a.cut_top(22.0);
+    ui.stagger(top, 0);
+    if let Some(b) = &st.battery {
+        ui.text(&smooth_core::i18n::percent(b.percent), top.cut_left(64.0), 15.0, 700, c.text);
+        ui.p.icon(battery_glyph(b), top.cut_right(26.0), 17.0, c.text);
+        let status = if b.charging { tr("Charging") } else { tr("On battery") };
+        let sw = ui.p.measure(status, 11.5, 400) + 10.0;
+        ui.text(status, top.cut_right(sw), 11.5, 400, c.dim);
+    } else {
+        ui.text(smooth_core::APP, top, 13.0, 600, c.dim);
+    }
+    a.cut_top(6.0);
+
+    // Asymmetric 2-col top: giant 2x2 lime Wi-Fi on left; Bluetooth + wide lime Focus on right
+    let hero = a.cut_top(132.0).columns(2, 8.0);
+    ui.stagger(hero[0], 1);
+    ui.stagger(hero[1], 1);
+    let (w_gl, w_title, w_sub, w_on, w_act, w_more) = wifi_info(st);
+    let wbg = if w_on { lime } else { c.card };
+    let wfg = if w_on { ink } else { c.text };
+    ui.p.fill(hero[0], 20.0, wbg);
+    ui.p.icon(w_gl, rect(hero[0].x + 14.0, hero[0].y + 14.0, 26.0, 26.0), 20.0, wfg);
+    ui.text(&w_sub, rect(hero[0].x + 14.0, hero[0].bottom() - 42.0, hero[0].w - 28.0, 20.0), 15.0, 700, wfg);
+    ui.text(w_title, rect(hero[0].x + 14.0, hero[0].bottom() - 22.0, hero[0].w - 28.0, 16.0), 11.5, 500, wfg.alpha(0.78));
+    ui.spot(hero[0], w_title, 20.0, w_more.unwrap_or(w_act)).role = Role::Toggle(w_on);
+
+    let mut rcol = hero[1];
+    let bt_r = rcol.cut_top(62.0);
+    let (b_sub, b_on, b_act, b_more) = bt_info(st);
+    ui.p.fill(bt_r, 17.0, c.card);
+    let mut bti = bt_r.inset(10.0, 0.0);
+    let bi = bti.cut_left(34.0).center(34.0, 34.0);
+    ui.p.circle(bi.cx(), bi.cy(), 17.0, if b_on { lime } else { c.track });
+    ui.p.icon(g::BLUETOOTH, bi, 15.0, if b_on { ink } else { c.text });
+    bti.cut_left(8.0);
+    ui.text("Bluetooth", rect(bti.x, bti.cy() - 16.0, bti.w, 17.0), 12.5, 600, c.text);
+    ui.text(&b_sub, rect(bti.x, bti.cy() + 1.0, bti.w, 15.0), 11.0, 400, c.dim);
+    ui.spot(bt_r, "Bluetooth", 17.0, b_more.unwrap_or(b_act)).role = Role::Toggle(b_on);
+    rcol.cut_top(8.0);
+
+    let focus = st.timer.as_ref().is_some_and(|t| t.focus);
+    let f_bg = if focus || c.dark { lime } else { c.card };
+    let f_fg = if focus || c.dark { ink } else { c.text };
+    ui.p.fill(rcol, 17.0, f_bg);
+    ui.p.icon(g::NIGHT, rect(rcol.x + 12.0, rcol.y + 8.0, 20.0, 20.0), 16.0, f_fg);
+    ui.text(tr("Night light"), rect(rcol.x + 12.0, rcol.bottom() - 24.0, rcol.w - 24.0, 16.0), 12.0, 700, f_fg);
+    ui.spot(rcol, tr("Night light"), 17.0, Act::Url("ms-settings:nightlight".into()));
+    a.cut_top(8.0);
+
+    // Row 2: Wide lime Focus/VPN pill on left + 2 dark squares (Airplane, Saver) on right
+    let row2 = a.cut_top(60.0).columns(2, 8.0);
+    ui.stagger(row2[0], 2);
+    ui.stagger(row2[1], 2);
+    ui.p.fill(row2[0], 17.0, if focus { lime } else { c.card });
+    let ffg2 = if focus { ink } else { c.text };
+    ui.p.icon(g::FOCUS, rect(row2[0].x + 12.0, row2[0].y + 8.0, 20.0, 20.0), 16.0, ffg2);
+    ui.text(tr("Focus"), rect(row2[0].x + 12.0, row2[0].bottom() - 24.0, row2[0].w - 24.0, 16.0), 12.0, 700, ffg2);
+    ui.spot(row2[0], tr("Focus"), 17.0, if focus { Act::TimerStop } else { Act::Focus }).role = Role::Toggle(focus);
+
+    let pair = row2[1].columns(2, 8.0);
+    small(ui, pair[0], g::GLOBE, tr("Airplane"), None, Act::Url("ms-settings:network-airplanemode".into()));
+    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
+    small(ui, pair[1], g::LEAF, tr("Saver"), Some(saver), Act::Open(What::Quick(Quick::Power)));
+    a.cut_top(8.0);
+
+    // 2x4 compact dark grid
+    let grid = a.cut_top(134.0);
+    ui.stagger(grid, 3);
+    let mut g_area = grid;
+    let g_rows: [[(char, &str, Option<bool>, Act); 4]; 2] = [
+        [
+            (g::WIFI[4], tr("Hotspot"), None, Act::Url("ms-settings:network-mobilehotspot".into())),
+            (g::SHIELD, "VPN", None, Act::Url("ms-settings:network-vpn".into())),
+            (g::SCREEN, tr("Displays"), None, Act::Url("ms-settings:display".into())),
+            (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
+        ],
+        [
+            (g::PICTURE, tr("Snip"), None, Act::Url("ms-screenclip:".into())),
+            (g::CAMERA, tr("Record"), None, Act::Url("ms-screenclip:".into())),
+            (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
+                let dark = c.dark;
+                Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
+            }),
+            (g::ACCESS, tr("Access"), None, Act::Url("ms-settings:easeofaccess".into())),
+        ],
+    ];
+    for r_items in g_rows {
+        let cols = g_area.cut_top(62.0).columns(4, 8.0);
+        for (r, (gl, lbl, on, act)) in cols.into_iter().zip(r_items) {
+            small(ui, r, gl, lbl, on, act);
+        }
+        g_area.cut_top(8.0);
+    }
+    a.cut_top(4.0);
+
+    let mut vol_row = a.cut_top(40.0);
+    ui.stagger(vol_row, 4);
+    let mix_btn = vol_row.cut_right(40.0);
+    vol_row.cut_right(8.0);
+    numeric_pill_slider(ui, vol_row, if st.sound.muted { 0.0 } else { st.sound.volume }, volume_glyph(st), tr("Volume"), Slide::Volume);
+    ui.p.fill(mix_btn, 14.0, c.card);
+    ui.p.icon(g::HEADPHONES, mix_btn, 15.0, c.text);
+    ui.spot(mix_btn, tr("Sound"), 14.0, Act::Open(What::Quick(Quick::Sound)));
+    a.cut_top(8.0);
+
+    if let Some(s) = brightness(st, ui.ctx) {
+        let mut br_row = a.cut_top(40.0);
+        ui.stagger(br_row, 4);
+        let pwr_btn = br_row.cut_right(40.0);
+        br_row.cut_right(8.0);
+        numeric_pill_slider(ui, br_row, s.level, g::SUN, tr("Brightness"), Slide::Brightness(s.monitor));
+        ui.p.fill(pwr_btn, 14.0, c.card);
+        ui.p.icon(g::SPEED, pwr_btn, 15.0, c.text);
+        ui.spot(pwr_btn, tr("Power"), 14.0, Act::Open(What::Quick(Quick::Power)));
+        a.cut_top(10.0);
+    }
 }
 
 fn shortcuts(ui: &mut Ui, mut a: Rect) {

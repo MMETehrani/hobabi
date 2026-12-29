@@ -1,7 +1,7 @@
 //! Google OAuth 2.0 (PKCE + loopback), DPAPI token storage, Calendar (with colors & secondary calendars) & Tasks (with lists & due dates) sync.
 use crate::{util, web};
 use smooth_core::date::Date;
-use smooth_core::google::{self, GoogleTask, GoogleTaskList, Tokens};
+use smooth_core::google::{self, GmailMessage, GoogleTask, GoogleTaskList, Tokens};
 use smooth_core::ics::Event;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -10,7 +10,7 @@ use std::time::Duration;
 use windows::Win32::Foundation::LocalFree;
 use windows::Win32::Security::Cryptography::*;
 
-pub type SyncData = (Vec<Event>, Vec<GoogleTaskList>, Vec<GoogleTask>);
+pub type SyncData = (Vec<Event>, Vec<GoogleTaskList>, Vec<GoogleTask>, Vec<GmailMessage>, bool);
 
 fn token_path() -> PathBuf {
     util::data_dir().join("google.bin")
@@ -185,7 +185,21 @@ pub fn sync(client_id: &str, client_secret: &str) -> Result<SyncData, String> {
             tasks.extend(google::parse_tasks_in(&raw, &list.id));
         }
     }
-    Ok((events, lists, tasks))
+
+    // Fetch unread Gmail inbox messages (gracefully skipped if an existing token lacks gmail.readonly scope).
+    let (mut mails, mut gmail_ready) = (vec![], false);
+    if let Ok(raw) = web::request("GET", "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=8", &[("Authorization", &auth)], None) {
+        gmail_ready = true;
+        for id in google::parse_gmail_list(&raw).into_iter().take(8) {
+            let u = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{}?format=metadata&metadataHeaders=From&metadataHeaders=Subject", smooth_core::search::encode(&id));
+            if let Ok(mraw) = web::request("GET", &u, &[("Authorization", &auth)], None) {
+                if let Some(msg) = google::parse_gmail_message(&mraw) {
+                    mails.push(msg);
+                }
+            }
+        }
+    }
+    Ok((events, lists, tasks, mails, gmail_ready))
 }
 
 pub fn add_task(client_id: &str, client_secret: &str, list_id: &str, title: &str, due: Option<Date>) -> Result<GoogleTask, String> {

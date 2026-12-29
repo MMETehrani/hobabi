@@ -129,6 +129,10 @@ pub enum Island {
     Tray,
     #[serde(alias = "Desktop")]
     ShowDesktop,
+    /// Unread emails island (Gmail OAuth + mail notifications).
+    Mail,
+    /// Phone Link quick-access bar island ("Your phone").
+    Phone,
     /// Dynamic on-demand bar pill shown only while a download is active or just finished.
     Downloads,
     /// Dynamic on-demand bar pill shown only while a Discord / voice call is active.
@@ -141,6 +145,8 @@ impl Island {
         Island::Pill,
         Island::Apps,
         Island::Notifications,
+        Island::Mail,
+        Island::Phone,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -194,7 +200,7 @@ pub struct General {
     pub updates: bool,
 }
 
-/// Visual design personality for Hobabi panels (Onde, Pebbles, Graphite, Ink, Glow, Poster).
+/// Visual design personality for Hobabi panels (Onde, Pebbles, Graphite, Ink, Glow, Poster, Deck, Bento).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PanelStyle {
@@ -205,9 +211,11 @@ pub enum PanelStyle {
     Ink,
     Glow,
     Poster,
+    Deck,
+    Bento,
 }
 impl PanelStyle {
-    pub const ALL: [PanelStyle; 6] = [Self::Onde, Self::Pebbles, Self::Graphite, Self::Ink, Self::Glow, Self::Poster];
+    pub const ALL: [PanelStyle; 8] = [Self::Onde, Self::Pebbles, Self::Graphite, Self::Ink, Self::Glow, Self::Poster, Self::Deck, Self::Bento];
     pub fn name(self) -> &'static str {
         match self {
             Self::Onde => "Onde",
@@ -216,6 +224,8 @@ impl PanelStyle {
             Self::Ink => "Ink",
             Self::Glow => "Glow",
             Self::Poster => "Poster",
+            Self::Deck => "Deck",
+            Self::Bento => "Bento",
         }
     }
     pub fn tagline(self) -> &'static str {
@@ -226,6 +236,8 @@ impl PanelStyle {
             Self::Ink => "Type, one big number, some air",
             Self::Glow => "Dials you read at a glance",
             Self::Poster => "Big flat color, big numbers",
+            Self::Deck => "Vertical sliders, neon active tiles",
+            Self::Bento => "Asymmetric blocks, bold lime highlights",
         }
     }
     pub fn index(self) -> usize {

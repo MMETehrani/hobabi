@@ -225,9 +225,25 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
             y += 34.0 + 14.0; // slim system & devices strip + bottom pad
             return (W_HUB.min(ctx.w - 24.0), y.min(ctx.h - 24.0));
         }
-        HomeMode::Music => return (368.0, 512.0f32.min(ctx.h - 24.0)),
+        HomeMode::Music => {
+            let vinyl = matches!(
+                st.cfg.look.style_for(smooth_core::config::LookPanel::Music),
+                smooth_core::config::PanelStyle::Graphite
+                    | smooth_core::config::PanelStyle::Pebbles
+                    | smooth_core::config::PanelStyle::Poster
+                    | smooth_core::config::PanelStyle::Bento
+                    | smooth_core::config::PanelStyle::Deck
+            );
+            return if vinyl { (532.0f32.min(ctx.w - 24.0), 268.0) } else { (368.0, 512.0f32.min(ctx.h - 24.0)) };
+        }
         HomeMode::Tools => return (456.0f32.min(ctx.w - 24.0), 544.0f32.min(ctx.h - 24.0)),
-        HomeMode::Calendar => return (664.0f32.min(ctx.w - 24.0), 504.0f32.min(ctx.h - 24.0)),
+        HomeMode::Calendar => {
+            let week_grid = matches!(
+                st.cfg.look.style_for(smooth_core::config::LookPanel::Calendar),
+                smooth_core::config::PanelStyle::Graphite | smooth_core::config::PanelStyle::Deck | smooth_core::config::PanelStyle::Glow
+            );
+            return if week_grid { (744.0f32.min(ctx.w - 24.0), 524.0f32.min(ctx.h - 24.0)) } else { (664.0f32.min(ctx.w - 24.0), 504.0f32.min(ctx.h - 24.0)) };
+        }
         HomeMode::Reminders => return (456.0f32.min(ctx.w - 24.0), 488.0f32.min(ctx.h - 24.0)),
         HomeMode::Classic => {}
     }
@@ -275,9 +291,25 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     match ui.st.home_mode {
         HomeMode::Dashboard => return draw_dashboard(ui),
-        HomeMode::Music => return draw_full_music(ui),
+        HomeMode::Music => {
+            let vinyl = matches!(
+                ui.st.cfg.look.style_for(smooth_core::config::LookPanel::Music),
+                smooth_core::config::PanelStyle::Graphite
+                    | smooth_core::config::PanelStyle::Pebbles
+                    | smooth_core::config::PanelStyle::Poster
+                    | smooth_core::config::PanelStyle::Bento
+                    | smooth_core::config::PanelStyle::Deck
+            );
+            return if vinyl { draw_vinyl_music(ui) } else { draw_full_music(ui) };
+        }
         HomeMode::Tools => return draw_tools(ui),
-        HomeMode::Calendar => return draw_calendar_2col(ui),
+        HomeMode::Calendar => {
+            let week_grid = matches!(
+                ui.st.cfg.look.style_for(smooth_core::config::LookPanel::Calendar),
+                smooth_core::config::PanelStyle::Graphite | smooth_core::config::PanelStyle::Deck | smooth_core::config::PanelStyle::Glow
+            );
+            return if week_grid { draw_calendar_week_grid(ui) } else { draw_calendar_2col(ui) };
+        }
         HomeMode::Reminders => return draw_reminders(ui),
         HomeMode::Classic => {}
     }
@@ -1839,13 +1871,148 @@ fn draw_full_music(ui: &mut Ui) {
     for (r, gl, lbl, act) in [
         (bar_cols[0], g::WINDOW, tr("Open"), Act::App(t.app.clone())),
         (bar_cols[1], g::HEADPHONES, tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
-        (bar_cols[2], g::HOME, tr("Your day"), Act::HomeMode(HomeMode::Dashboard)),
+        (bar_cols[2], g::HOME, tr("Today"), Act::HomeMode(HomeMode::Dashboard)),
         (bar_cols[3], g::APPS, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
     ] {
         ui.p.icon(gl, r, 15.0, dim);
         ui.spot(r, lbl, 12.0, act).tip = Some(lbl.into());
     }
     let _ = c;
+}
+
+/// Wide Vinyl / Turntable Music Look (Graphite / Pebbles / Poster / Bento / Deck):
+/// album sleeve on left with a black vinyl LP disc peeking out + warm accent seek bar + bright lime Play button.
+fn draw_vinyl_music(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let full = ui.p.area();
+    let tint = music_color(st);
+    let warm_bg = rgb(((tint.r * 0.22).clamp(0.08, 0.26) * 255.0) as u32 * 0x10000 + ((tint.g * 0.16).clamp(0.06, 0.20) * 255.0) as u32 * 0x100 + ((tint.b * 0.14).clamp(0.06, 0.20) * 255.0) as u32);
+    ui.p.fill_gradient(full, 22.0, &[(0.0, warm_bg), (1.0, rgb(0x161212))], true);
+
+    let mut a = full.inset(20.0, 20.0);
+    let Some(t) = &st.track else {
+        let back_btn = a.cut_top(30.0).cut_left(30.0);
+        ui.icon_button(back_btn, g::LEFT, tr("Back"), Act::HomeMode(HomeMode::Dashboard));
+        ui.empty(a, g::HEADPHONES, tr("Nothing playing"), "");
+        return;
+    };
+
+    // Left: Vinyl sleeve + peeking black LP record with grooves & warm center label!
+    let left = a.cut_left(248.0);
+    let sleeve = rect(left.x, left.cy() - 92.0, 184.0, 184.0);
+    let disc_cx = sleeve.right() - 10.0;
+    let disc_cy = sleeve.cy();
+    // Black vinyl LP + subtle groove rings + colored center label + spindle hole
+    ui.p.circle(disc_cx, disc_cy, 86.0, rgb(0x0b0b0d));
+    ui.p.ring(disc_cx, disc_cy, 74.0, 1.0, 1.0, rgb(0xffffff).alpha(0.08), rgb(0xffffff).alpha(0.08));
+    ui.p.ring(disc_cx, disc_cy, 58.0, 1.0, 1.0, rgb(0xffffff).alpha(0.07), rgb(0xffffff).alpha(0.07));
+    ui.p.ring(disc_cx, disc_cy, 44.0, 1.0, 1.0, rgb(0xffffff).alpha(0.06), rgb(0xffffff).alpha(0.06));
+    ui.p.circle(disc_cx, disc_cy, 31.0, rgb(0xf08c5b));
+    ui.p.circle(disc_cx, disc_cy, 5.0, rgb(0x0b0b0d));
+    // Rounded album sleeve sitting on top of the left half of the vinyl
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, sleeve, 16.0, 1.0),
+        None => {
+            ui.p.fill(sleeve, 16.0, c.card);
+            ui.picture(&IconRef::App(t.app.clone()), sleeve.center(64.0, 64.0));
+        }
+    }
+    // Floating back pill tucked in top-left of album sleeve
+    let back_btn = rect(sleeve.x + 10.0, sleeve.y + 10.0, 28.0, 28.0);
+    ui.p.circle(back_btn.cx(), back_btn.cy(), 14.0, rgb(0x000000).alpha(0.45));
+    ui.p.icon(g::LEFT, back_btn, 12.0, rgb(0xf8fafc));
+    ui.spot(back_btn, tr("Back"), 14.0, Act::HomeMode(HomeMode::Dashboard));
+
+    a.cut_left(14.0);
+    let fg = rgb(0xf8fafc);
+    let dim = rgb(0xf8fafc).alpha(0.66);
+    let coral = rgb(0xf08c5b);
+    let lime = rgb(0xd4f258);
+    let track_bg = rgb(0xf8fafc).alpha(0.20);
+
+    // Right: Title, Artist, coral Seek bar, Prev + Lime Play/Pause + Next, Volume, Bottom icons
+    ui.text(&t.title, a.cut_top(26.0), 19.0, 700, fg);
+    ui.text(&t.artist, a.cut_top(20.0), 13.0, 400, dim);
+    a.cut_top(16.0);
+
+    let pos = t.now();
+    let frac = if t.duration > 0.0 { (pos / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let bar = a.cut_top(5.0);
+    ui.p.fill(bar, 2.5, track_bg);
+    if frac > 0.0 {
+        ui.p.fill(rect(bar.x, bar.y, bar.w * frac, bar.h), 2.5, coral);
+    }
+    let s = ui.spot(bar.inset(0.0, -6.0), tr("Seek"), 4.0, Act::Slide(Slide::Seek));
+    s.role = Role::Slider;
+    s.value = frac;
+    s.glow = None;
+    a.cut_top(5.0);
+
+    let mut ts = a.cut_top(16.0);
+    ui.text(&countdown(pos as i64), ts.cut_left(58.0), 10.5, 500, dim);
+    if t.duration > 0.0 {
+        let rem = (t.duration - pos).max(0.0) as i64;
+        ui.right(&format!("-{}", countdown(rem)), ts.cut_right(58.0), 10.5, 500, dim);
+    }
+    a.cut_top(10.0);
+
+    let ctrl = a.cut_top(48.0);
+    let mid_btn = ctrl.center(46.0, 46.0);
+    let prev_btn = rect(mid_btn.x - 56.0, mid_btn.y + 5.0, 36.0, 36.0);
+    let next_btn = rect(mid_btn.right() + 20.0, mid_btn.y + 5.0, 36.0, 36.0);
+    ui.p.icon(g::PREV, prev_btn, 18.0, fg);
+    ui.spot(prev_btn, tr("Previous"), 18.0, Act::Media(smooth_platform::media::Cmd::Prev));
+    ui.p.circle(mid_btn.cx(), mid_btn.cy(), 23.0, lime);
+    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, mid_btn, 18.0, rgb(0x14170a));
+    ui.spot(mid_btn, if t.playing { tr("Pause") } else { tr("Play") }, 23.0, Act::Media(smooth_platform::media::Cmd::Toggle));
+    ui.p.icon(g::NEXT, next_btn, 18.0, fg);
+    ui.spot(next_btn, tr("Next"), 18.0, Act::Media(smooth_platform::media::Cmd::Next));
+    a.cut_top(12.0);
+
+    // Per-app volume slider
+    let app_low = t.app.to_ascii_lowercase();
+    let app_sess = st
+        .sound
+        .sessions
+        .iter()
+        .find(|s| {
+            !s.exe.is_empty()
+                && (s.exe.to_ascii_lowercase().contains(&app_low) || app_low.contains(&std::path::Path::new(&s.exe).file_stem().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase()))
+        })
+        .or_else(|| st.sound.sessions.iter().find(|s| s.playing && !s.exe.is_empty()));
+    let (vol, muted, mute_act, vol_slide) = if let Some(sess) = app_sess {
+        (if sess.muted { 0.0 } else { sess.volume.clamp(0.0, 1.0) }, sess.muted, Act::MuteApp(sess.exe.clone(), !sess.muted), Slide::App(sess.exe.clone()))
+    } else {
+        (if st.sound.muted { 0.0 } else { st.sound.volume.clamp(0.0, 1.0) }, st.sound.muted, Act::Mute, Slide::Volume)
+    };
+    let mut vol_row = a.cut_top(22.0);
+    let mute_r = vol_row.cut_left(20.0);
+    ui.p.icon(if muted { g::MUTE } else { g::VOLUME[1] }, mute_r, 12.0, dim);
+    ui.spot(mute_r, tr("Mute"), 10.0, mute_act);
+    let hi_r = vol_row.cut_right(20.0);
+    ui.p.icon(g::VOLUME[3], hi_r, 12.0, dim);
+    let vb = vol_row.inset(8.0, 0.0);
+    let vbar = rect(vb.x, vb.cy() - 2.0, vb.w, 4.0);
+    ui.p.fill(vbar, 2.0, track_bg);
+    if vol > 0.0 {
+        ui.p.fill(rect(vbar.x, vbar.y, vbar.w * vol, vbar.h), 2.0, fg);
+    }
+    let vs = ui.spot(vb, tr("Volume"), 6.0, Act::Slide(vol_slide));
+    vs.role = Role::Slider;
+    vs.value = vol;
+    vs.glow = None;
+    a.cut_top(10.0);
+
+    let bar_cols = a.cut_top(26.0).columns(4, 6.0);
+    for (r, gl, lbl, act) in [
+        (bar_cols[0], g::WINDOW, tr("Open"), Act::App(t.app.clone())),
+        (bar_cols[1], g::HEADPHONES, tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
+        (bar_cols[2], g::HOME, tr("Today"), Act::HomeMode(HomeMode::Dashboard)),
+        (bar_cols[3], g::APPS, tr("Tools"), Act::HomeMode(HomeMode::Tools)),
+    ] {
+        ui.p.icon(gl, r, 14.0, dim);
+        ui.spot(r, lbl, 10.0, act).tip = Some(lbl.into());
+    }
 }
 
 /// Practical Hobabi Tools Hub tailored to Hobabi's actual power features (with unified top nav).
@@ -2133,10 +2300,42 @@ fn draw_calendar_2col(ui: &mut Ui) {
         None
     };
 
-    ui.p.fill(right, 16.0, c.card);
-    let mut ei = right.inset(12.0, 10.0);
+    let bento_cal = matches!(
+        st.cfg.look.style_for(smooth_core::config::LookPanel::Calendar),
+        smooth_core::config::PanelStyle::Pebbles | smooth_core::config::PanelStyle::Poster | smooth_core::config::PanelStyle::Bento
+    );
+    ui.p.fill(right, 16.0, if bento_cal { rgb(0x000000).alpha(0.0) } else { c.card });
+    let mut ei = if bento_cal { right } else { right.inset(12.0, 10.0) };
     if day_events.is_empty() {
+        if bento_cal {
+            ui.p.fill(right, 16.0, c.card);
+        }
         ui.empty(ei, g::CALENDAR, tr("Nothing scheduled"), tr("Dentist 16:00"));
+    } else if bento_cal && !st.cfg.home.timeline {
+        // 2x2 Colorful Event Bento Cards (Pebbles / Poster / Bento Calendar Look!)
+        let card_pal = [rgb(0xf472b6), rgb(0x4ade80), rgb(0xfacc15), rgb(0x38bdf8)];
+        let mut idx = 0usize;
+        while idx < day_events.len().min(4) && ei.h >= 78.0 {
+            let row_h = ((ei.h - 8.0) / 2.0).clamp(78.0, 112.0);
+            let cols = ei.cut_top(row_h).columns(2, 8.0);
+            for (ci, tile) in cols.into_iter().enumerate() {
+                let Some(ev) = day_events.get(idx + ci) else { continue };
+                let accent = ev.color.unwrap_or(card_pal[(idx + ci) % card_pal.len()]);
+                ui.p.fill(tile, 16.0, accent.alpha(0.18));
+                let inner = tile.inset(12.0, 11.0);
+                // Top glowing accent pill bar + status circle on right
+                ui.p.fill(rect(inner.x, inner.y + 3.0, 22.0, 4.0), 2.0, accent);
+                ui.p.ring(inner.right() - 8.0, inner.y + 6.0, 6.5, 1.6, 1.0, accent, accent);
+                ui.text(&ev.title, rect(inner.x, inner.bottom() - 38.0, inner.w, 20.0), 13.0, 700, c.text);
+                let t_lbl = if ev.all_day { tr("All day").to_string() } else { st.clock(minutes(ev.start)) };
+                let sub = if ev.place.is_empty() { t_lbl } else { format!("{t_lbl} · {}", ev.place) };
+                ui.text(&sub, rect(inner.x, inner.bottom() - 18.0, inner.w, 16.0), 11.0, 400, c.dim);
+                let act = if !ev.link.is_empty() { Act::Url(ev.link.clone()) } else { Act::EventSelect(Some((ev.start, ev.title.clone()))) };
+                ui.spot(tile, &ev.title, 16.0, act);
+            }
+            ei.cut_top(8.0);
+            idx += 2;
+        }
     } else if st.cfg.home.timeline {
         // Inline Visual Timeline inside the 2-column Calendar!
         let timed: Vec<&AgendaItem> = day_events.iter().filter(|e| !e.all_day).collect();
@@ -2325,6 +2524,146 @@ fn draw_reminders(ui: &mut Ui) {
                 rr.cut_left(6.0);
                 ui.text(row.title, rr, 12.0, 400, c.dim);
             }
+        }
+    }
+}
+
+/// 7-Column Weekly Time Grid Calendar Look (Graphite / Deck / Glow):
+/// Full Mon–Sun week columns, highlighted Today column with live red current-time line, floating colored event chips & quick-add bar.
+fn draw_calendar_week_grid(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let sel = st.day;
+    let jalali = st.cfg.general.calendar.is_jalali();
+
+    let mut a = ui.p.area().inset(PAD, 14.0);
+    let nav = a.cut_top(34.0);
+    ui.stagger(nav, 0);
+    draw_hub_nav(ui, nav, 1);
+    a.cut_top(10.0);
+
+    let start = if jalali { sel.week_start_day(5) } else { sel.week_start(st.cfg.general.week_starts_monday) };
+    let end = start.add(6);
+
+    // Header: Week range title ("December 21 to 27") + Today + < > week navigation
+    let mut head = a.cut_top(30.0);
+    ui.stagger(head, 1);
+    ui.icon_button(head.cut_right(26.0), g::RIGHT, tr("Next"), Act::Day(sel.add(7)));
+    ui.icon_button(head.cut_right(26.0), g::LEFT, tr("Previous"), Act::Day(sel.add(-7)));
+    if sel != today {
+        head.cut_right(6.0);
+        let tw = ui.p.measure(tr("Today"), 11.0, 600) + 14.0;
+        let tb = head.cut_right(tw).center(tw, 24.0);
+        ui.p.fill(tb, 8.0, c.raised);
+        ui.center(tr("Today"), tb, 11.0, 600, c.text);
+        ui.spot(tb, tr("Today"), 8.0, Act::Day(today));
+    }
+    let range_title = if jalali {
+        let js = start.to_jalali();
+        let je = end.to_jalali();
+        format!("{} {} – {}", jalali_month(js.m), persian_digits(&js.d.to_string()), persian_digits(&je.d.to_string()))
+    } else {
+        format!("{} {} – {}", month(start.m), start.d, end.d)
+    };
+    ui.text(&range_title, head, 15.5, 700, c.text);
+    a.cut_top(8.0);
+
+    // Bottom natural-language quick-add bar pinned across the full width
+    let mut qa = a.cut_bottom(34.0);
+    ui.stagger(qa, 3);
+    a.cut_bottom(8.0);
+    let draft = st.draft(Field::Agenda).trim();
+    if let Some(parsed) = smooth_core::quickadd::parse(draft, today, sel) {
+        let day_lbl = if parsed.day == today {
+            tr("Today").to_string()
+        } else if parsed.day == today.add(1) {
+            tr("Tomorrow").to_string()
+        } else {
+            format!("{} {}", short_greg_month(parsed.day.m), parsed.day.d)
+        };
+        let badge = match parsed.minutes {
+            Some(m) => format!("{day_lbl} {}", st.clock(m)),
+            None => day_lbl,
+        };
+        let bw = (ui.p.measure(&badge, 11.0, 600) + 18.0).min(130.0);
+        let br = qa.cut_right(bw).center(bw, 28.0);
+        ui.p.fill(br, 9.0, c.accent.alpha(0.24));
+        ui.center(&badge, br, 11.0, 600, c.accent);
+        ui.spot(br, &badge, 9.0, Act::Submit(Field::Agenda));
+        qa.cut_right(6.0);
+    }
+    ui.field(qa, Field::Agenda, tr("Dentist 16:00"), Some(g::ADD), 12.0);
+
+    // Main 7-Column Weekly Grid
+    let grid_area = a;
+    ui.stagger(grid_area, 2);
+    let axis_w = 42.0;
+    let header_h = 44.0;
+    let body_top = grid_area.y + header_h;
+    let body_h = (grid_area.h - header_h).max(120.0);
+    let cols_area = rect(grid_area.x + axis_w, grid_area.y, (grid_area.w - axis_w).max(200.0), grid_area.h);
+    let day_cols = cols_area.columns(7, 4.0);
+
+    // Day column backgrounds & headers
+    let start_hr: i64 = 7;
+    let end_hr: i64 = 21;
+    let total_mins = ((end_hr - start_hr) * 60) as f32;
+    let px_per_min = body_h / total_mins;
+    let red = rgb(0xef4444);
+
+    for (i, col) in day_cols.iter().enumerate() {
+        let d = start.add(i as i64);
+        let is_today = d == today;
+        if is_today {
+            ui.p.fill(*col, 14.0, c.card);
+        }
+        let wd = if jalali { jalali_weekday_short(d.weekday()).to_string() } else { weekday_short(d.weekday()).to_string() };
+        let num = if jalali { persian_digits(&d.to_jalali().d.to_string()) } else { d.d.to_string() };
+        ui.center(&wd, rect(col.x, col.y + 4.0, col.w, 14.0), 10.5, 500, if is_today { c.text } else { c.dim });
+        ui.center(&num, rect(col.x, col.y + 18.0, col.w, 22.0), 16.0, 700, if is_today { red } else { c.text });
+        ui.spot(rect(col.x, col.y, col.w, header_h), &num, 10.0, Act::Day(d));
+    }
+
+    // Horizontal hour lines every 2 hours
+    let mut hr = start_hr;
+    while hr <= end_hr {
+        let y = body_top + ((hr - start_hr) * 60) as f32 * px_per_min;
+        if y <= grid_area.bottom() - 6.0 {
+            ui.text(&format!("{hr}:00"), rect(grid_area.x, y - 7.0, axis_w - 6.0, 14.0), 9.5, 500, c.faint);
+            ui.p.fill(rect(cols_area.x, y, cols_area.w, 1.0), 0.0, c.track.alpha(0.45));
+        }
+        hr += 2;
+    }
+
+    // Live red current-time line on Today (drawn cleanly beneath event chips) + floating event chips per day
+    for (i, col) in day_cols.iter().enumerate() {
+        let d = start.add(i as i64);
+        if d == today {
+            let now_m = minutes(st.now) - start_hr * 60;
+            if now_m >= 0 && now_m <= (end_hr - start_hr) * 60 {
+                let ny = body_top + now_m as f32 * px_per_min;
+                ui.p.circle(col.x + 4.0, ny, 3.2, red);
+                ui.p.fill(rect(col.x + 6.0, ny - 0.9, (col.w - 8.0).max(4.0), 1.8), 0.9, red);
+            }
+        }
+        let mut prev_bottom = body_top;
+        for ev in st.agenda(d) {
+            let s_min = if ev.all_day { 0.0 } else { (minutes(ev.start) - start_hr * 60).clamp(0, (end_hr - start_hr) * 60 - 30) as f32 };
+            let e_min = if ev.all_day { 45.0 } else { ((minutes(ev.end.max(ev.start + 1800)) - start_hr * 60) as f32).max(s_min + 35.0) };
+            let y = (body_top + s_min * px_per_min).max(prev_bottom);
+            if y >= grid_area.bottom() - 14.0 {
+                continue;
+            }
+            let max_h = (grid_area.bottom() - y).max(22.0);
+            let h = ((e_min - s_min) * px_per_min).clamp(22.0, max_h);
+            prev_bottom = y + h + 2.0;
+            let chip = rect(col.x + 2.0, y, (col.w - 4.0).max(20.0), (h - 2.0).max(18.0));
+            let col_ev = ev.color.unwrap_or(rgb(0x38bdf8));
+            ui.p.fill(chip, 8.0, col_ev.alpha(0.24));
+            ui.p.fill(rect(chip.x + 1.0, chip.y + 3.0, 2.5, (chip.h - 6.0).max(6.0)), 1.2, col_ev);
+            ui.text(&ev.title, rect(chip.x + 6.0, chip.y + 2.0, (chip.w - 8.0).max(10.0), 16.0), 10.5, 600, c.text);
+            let act = if !ev.link.is_empty() { Act::Url(ev.link.clone()) } else { Act::Day(d) };
+            ui.spot(chip, &ev.title, 8.0, act);
         }
     }
 }

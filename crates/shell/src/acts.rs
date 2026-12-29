@@ -623,6 +623,8 @@ impl App {
                 self.st.google_lists.clear();
                 self.st.google_list = None;
                 self.st.google_tasks.clear();
+                self.st.gmail.clear();
+                self.st.gmail_ready = false;
                 self.cancel(Tick::Google);
                 self.dirty |= topic::VIEW | topic::AGENDA | topic::LISTS;
             }

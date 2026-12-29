@@ -397,6 +397,9 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        if a.st.cfg.bar.order.contains(&Island::Phone) {
+            jobs::phone(&a.link);
+        }
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Google, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
@@ -1293,7 +1296,7 @@ impl App {
                 Err(e) => self.say(tr("That did not work"), &e),
             },
             Msg::GoogleSync(res) => {
-                if let Ok((events, lists, tasks)) = res {
+                if let Ok((events, lists, tasks, mails, gmail_ready)) = res {
                     st.google_events = events;
                     st.google_lists = lists;
                     if let Some(cur) = &st.google_list {
@@ -1302,6 +1305,8 @@ impl App {
                         }
                     }
                     st.google_tasks = tasks;
+                    st.gmail = mails;
+                    st.gmail_ready = gmail_ready;
                     self.check_event_alerts();
                     self.dirty |= topic::AGENDA | topic::LISTS | topic::PILL | topic::VIEW;
                 }
@@ -2007,6 +2012,12 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Phone) => jobs::phone(&self.link),
+            What::Widget(Island::Mail) => {
+                if self.st.google_connected {
+                    self.later(Tick::Google, 0);
+                }
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
