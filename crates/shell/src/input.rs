@@ -1315,6 +1315,17 @@ impl App {
                 }
                 return;
             }
+            k if ctrl && matches!(self.panel(), Some(What::Home | What::Notes)) && !menu && (b'1' as u16..=b'5' as u16).contains(&k.0) => {
+                let act = match k.0 - b'1' as u16 {
+                    0 => Act::HomeMode(HomeMode::Dashboard),
+                    1 => Act::HomeMode(HomeMode::Calendar),
+                    2 => Act::HomeMode(HomeMode::Reminders),
+                    3 => Act::Open(What::Notes),
+                    _ => Act::HomeMode(HomeMode::Tools),
+                };
+                self.act(act, self.keyboard());
+                return;
+            }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if self.st.field == Some(Field::NoteAppend) && self.focus.is_none() => {

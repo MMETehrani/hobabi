@@ -6,8 +6,8 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use std::collections::BTreeSet;
 
-pub const SIZE: (f32, f32) = (740.0, 500.0);
-const PAD: f32 = 16.0;
+pub const SIZE: (f32, f32) = (756.0, 536.0);
+const PAD: f32 = 18.0;
 
 pub fn size(ctx: Ctx) -> (f32, f32) {
     (SIZE.0.min(ctx.w - 24.0), SIZE.1.min(ctx.h - 24.0))
@@ -47,17 +47,16 @@ fn checklist_counts(body: &str) -> (usize, usize) {
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut a = ui.p.area().inset(PAD, 14.0);
+
+    // Unified 1-click Top Segmented Nav Bar shared with Today / Calendar / To do / Tools
+    let nav = a.cut_top(34.0);
+    ui.stagger(nav, 0);
+    super::home::draw_hub_nav(ui, nav, 3);
+    a.cut_top(12.0);
 
     // First-time folder setup
     if st.cfg.home.notes_dir.is_empty() {
-        let mut head = a.cut_top(34.0);
-        ui.stagger(head, 0);
-        ui.icon_button(head.cut_left(32.0), g::LEFT, tr("Back"), Act::Open(What::Home));
-        head.cut_left(6.0);
-        ui.text(tr("Notes"), head, 17.0, 700, c.text);
-        a.cut_top(12.0);
-
         let card = a.center(420.0_f32.min(a.w), 240.0);
         ui.stagger(card, 1);
         ui.p.fill(card, 20.0, c.card);
@@ -76,21 +75,15 @@ pub fn draw(ui: &mut Ui) {
 
     // 3-Column Layout: Left Folders (154) | Middle Search + List (224) | Right Inline Editor (rest)
     let mut col_folders = a.cut_left(154.0);
-    ui.stagger(col_folders, 0);
+    ui.stagger(col_folders, 1);
     a.cut_left(10.0);
     let mut col_list = a.cut_left(224.0);
-    ui.stagger(col_list, 1);
+    ui.stagger(col_list, 2);
     a.cut_left(10.0);
     let col_editor = a;
-    ui.stagger(col_editor, 2);
+    ui.stagger(col_editor, 3);
 
-    // Column 1: < Notes + Folders + Change folder
-    let mut lh = col_folders.cut_top(34.0);
-    ui.icon_button(lh.cut_left(30.0), g::LEFT, tr("Back"), Act::Open(What::Home));
-    lh.cut_left(4.0);
-    ui.text(tr("Notes"), lh, 16.5, 700, c.text);
-    col_folders.cut_top(8.0);
-
+    // Column 1: Folders + Change folder
     let folder_btn = col_folders.cut_bottom(32.0);
     col_folders.cut_bottom(6.0);
     let mut fbi = folder_btn.inset(6.0, 0.0);

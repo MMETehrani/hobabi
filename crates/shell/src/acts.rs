@@ -709,6 +709,9 @@ impl App {
             Act::HomeMode(mode) => {
                 self.st.home_mode = mode;
                 self.set_field(None);
+                if self.panel() != Some(&What::Home) {
+                    self.open(What::Home, Some(at.monitor), None);
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::QuickPage(p) => {

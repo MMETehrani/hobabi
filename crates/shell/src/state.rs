@@ -70,7 +70,7 @@ pub enum Quick {
     Power,
 }
 
-/// Which view is currently shown inside the Home panel.
+/// Which view is currently shown inside the Home hub.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HomeMode {
     #[default]
@@ -79,6 +79,7 @@ pub enum HomeMode {
     Tools,
     Calendar,
     Reminders,
+    #[allow(dead_code)]
     Classic,
 }
 

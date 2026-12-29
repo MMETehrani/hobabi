@@ -10,6 +10,7 @@ use std::rc::Rc;
 pub const H: f32 = 640.0;
 
 /// Unified visual tokens derived from a `PanelStyle`, shared across Quick Settings, Home, Tools, and other panels.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeTokens {
     pub style: PanelStyle,
